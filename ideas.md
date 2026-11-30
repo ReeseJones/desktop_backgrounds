@@ -15,6 +15,7 @@ Optimization ideas, empirical findings, and architectural roadmap for reducing G
 | **8-bit FBM LUT Experiment** | `P5` | `525–555 MHz` | `810 MHz` | `~43.9 W` (`43.74–44.01 W`) | `33–44 %` | Visible 4K banding (reverted) |
 | **Stage B (`f4c3f02`, Phase 2C-2)** | `P5` | `495–510 MHz` | `810 MHz` | `~44.1 W` (`43.91–44.39 W`) | `32–41 %` | Smooth / banding-free |
 | **Stage B+ (`ee5b09c`, `Auto` 20+20 FPS)** | `P5` | `255 MHz` | `810 MHz` | `~42.0 W` (`41.93–42.08 W`) | `36–39 %` | Smooth / banding-free |
+| **Stage B+ (`09b2467`, `Auto` 20+20 FPS, anti-phase QML)** | `P5` | `225 MHz` | `810 MHz` | `~42.0 W` (`41.84–42.10 W`) | `35 %` | Smooth / banding-free |
 
 ### Critical Findings From That Comparison
 
@@ -125,4 +126,4 @@ Games (*Skyrim*, *The Long Dark*, *Flight Simulator*) render auroras as **ribbon
 2. **`perf/star-tile-l2` (Option C1):** Replace `41.5 MB` native star FBOs with a `512×512` L2-resident repeating star tile.
 3. **`perf/phase1.5-tweaks`:** Lower the `540 px` 1080p cloud floor, add single-pass transition composite, and add cross-monitor fullscreen pause.
 4. **`perf/aurora-ribbon-mesh` (Phase 2A):** Convert Deep-Space Plasma Aurora to 4 `GridMesh` + `.vert.qsb` ribbons at native 4K.
-5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`, `rScreen < 0.25`) + opaque single-pass `cloud_blit.frag` + 4-channel `vnoise4` FBM packing + pure-QML wall-clock anti-phase staggered `Timer` (with Auto Scene-Adaptive `15–20 FPS` and `60 FPS` hard cap) + lowering the 1080p `540 px` cloud height floor.
+5. **`perf/star-sprites-no-composite` (Option C2 — merged into `main`):** Billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`, `rScreen < 0.25`) + opaque single-pass `cloud_blit.frag` + 4-channel `vnoise4` FBM packing + pure-QML wall-clock anti-phase staggered `Timer` (with Auto Scene-Adaptive `15–20 FPS` and `60 FPS` hard cap) + lowering the 1080p `540 px` cloud height floor.

@@ -13,7 +13,7 @@ A native GPU-accelerated KDE Plasma 6 live wallpaper plugin featuring three proc
 
 - **Scene** selector with live 16:9 preview (*All* or any individual scene)
 - **Render Mode**:
-  - **Live** *(default)* — Renders fluid nebula/aurora/accretion clouds at reduced scale (`33%` default) using a hardware-interpolated `256×256` noise LUT, while baking pinpoint stars at native display resolution (`4K`+) and compositing the photon ring and tone-mapping at full resolution.
+  - **Live** *(default)* — Renders fluid nebula/aurora/accretion clouds at reduced scale (`33%` default) using a hardware-interpolated 4-channel `256×256` noise LUT with an opaque single-pass display (`cloud_blit.frag`), layers crisp `QtQuick.Particles` sprite stars at native display resolution, and renders the Event Horizon shadow/photon ring cleanly in a compact native-resolution overlay.
   - **Static** — Bakes crisp native-resolution textures on demand (`0%` idle GPU between transitions) and smoothly crossfades at scene or color steps.
 - **Cloud Quality** *(Live mode)* (`25%`, `33%`, `50%`, `100%`) — Controls cloud pass resolution relative to native display resolution while preserving native-resolution stars and Event Horizon photon ring sharpness.
 - **Hold Duration** (`5–3600 s`, `360 s` default) and **Transition Blend** (`0–30 s`, `3 s` default) — unscaled wall-clock cycle timing independent of animation speed (controls both scene hold and Static color step timing).
@@ -31,7 +31,7 @@ A native GPU-accelerated KDE Plasma 6 live wallpaper plugin featuring three proc
 - **Brightness** (`50%–150%`)
 - **Palette Balance** (`Primary / Highlight` ↔ `Balanced` ↔ `Secondary`)
 - **Center Offset** (`-150%` to `+150%` X/Y sliders, or click-and-drag directly on the live preview to reposition the scene center)
-- **Frame Rate** *(Live mode)* (`15 FPS`, `24 FPS`, `30 FPS` default, `60 FPS`, or `VSync`)
+- **Frame Rate** *(Live mode)* (`Auto (Scene-Adaptive · 15–20 FPS)`, `15 FPS`, `20 FPS`, `24 FPS`, `30 FPS` default, or `60 FPS` max, with automatic anti-phase multi-monitor staggering)
 - **Pause when maximized/fullscreen** *(Live mode)* (automatically pauses GPU work when a window covers the screen)
 - **Right-click Desktop Actions**: *Next Cosmic Scene* and *Pause/Resume Cosmic Animation/Cycling*
 
