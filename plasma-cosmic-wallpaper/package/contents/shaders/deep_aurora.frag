@@ -26,29 +26,46 @@ mat2 rot2(float a) {
     return mat2(c, -s, s, c);
 }
 
-// Hardware bilinearly-filtered C^2 quintic value noise backed by pre-baked 256x256 RGBA LUT
+// Hardware bilinearly-filtered C^2 quintic value noise backed by 256x256 RGBA LUT (hardware Repeat)
 vec4 vnoise4(vec2 p) {
-    vec2 i = mod(floor(p), 256.0);
+    vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    return texture(uNoiseTex, (i + u + 0.5) / 256.0);
+    return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
-float fbm(vec2 p) {
+float fbm3(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
+        v += amp * vnoise4(p).g;
+        p = m * p + vec2(9.2, 23.7);
+        amp *= 0.5;
+    }
+    return v / 0.875;
+}
+
+float fbm4(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 4; ++i) {
         v += amp * vnoise4(p).r;
         p = m * p + vec2(9.2, 23.7);
         amp *= 0.5;
     }
-    return v;
+    return v / 0.9375;
 }
 
-vec3 encodeHdr(vec3 c) {
-    c = max(c, vec3(0.0));
-    return sqrt(c / (1.0 + c));
+// Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// Interleaved Gradient Noise by Jorge Jimenez
+float interleavedGradientNoise(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 vec3 auroraCurtain(
@@ -71,13 +88,13 @@ vec3 auroraCurtain(
     }
     float spineBase = baseY + slope * p.x;
     float maxDefl = abs(amp1) * 1.45 + 0.085;
-    if (p.y > spineBase + maxDefl + 0.065 || p.y < spineBase - maxDefl - curtainHeight * 6.5) {
+    if (p.y > spineBase + maxDefl + 0.065 || p.y < spineBase - maxDefl - curtainHeight * 4.2) {
         return vec3(0.0);
     }
 
-    // Smooth, sweeping organic fold warping along the curtain spine (silky curves, zero jitter)
-    float foldWarp = (fbm(vec2(p.x * 0.95 + time * 0.05 + phase, phase * 2.3)) - 0.5) * 0.14;
-    float fineFold = (fbm(vec2(p.x * 1.9 - time * 0.07 + phase * 1.4, phase * 5.7)) - 0.5) * 0.022;
+    // Smooth, sweeping organic fold warping along the curtain spine (3-octave float32 FBM)
+    float foldWarp = (fbm3(vec2(p.x * 0.95 + time * 0.05 + phase, phase * 2.3)) - 0.5) * 0.14;
+    float fineFold = (fbm3(vec2(p.x * 1.9 - time * 0.07 + phase * 1.4, phase * 5.7)) - 0.5) * 0.022;
 
     float wave = amp1 * sin(p.x * freq1 + time * speed1 + phase)
                + (amp1 * 0.42) * cos(p.x * (freq1 * 1.8) - time * (speed1 * 0.7) + phase * 1.5)
@@ -88,7 +105,7 @@ vec3 auroraCurtain(
     float upDist = spineY - p.y;
 
     // Stage 2 spatial early-out once exact spine offset is known
-    if (upDist < -0.065 || upDist > curtainHeight * 6.5) {
+    if (upDist < -0.065 || upDist > curtainHeight * 4.2) {
         return vec3(0.0);
     }
 
@@ -102,13 +119,13 @@ vec3 auroraCurtain(
 
     // Silky fine magnetic plasma striations curving slightly upward with the folds
     float rayCoordX = p.x + foldWarp * 1.6 - upDist * 0.12;
-    float raysCoarse = fbm(vec2(rayCoordX * 14.0 + time * 0.16 + phase, upDist * 0.75 - time * 0.22));
-    float raysFine = fbm(vec2(rayCoordX * 34.0 - time * 0.11 + phase * 2.7, upDist * 1.35 - time * 0.34));
+    float raysCoarse = fbm4(vec2(rayCoordX * 14.0 + time * 0.16 + phase, upDist * 0.75 - time * 0.22));
+    float raysFine = fbm3(vec2(rayCoordX * 34.0 - time * 0.11 + phase * 2.7, upDist * 1.35 - time * 0.34));
     float rayPattern = smoothstep(0.24, 0.80, raysCoarse * 0.55 + raysFine * 0.45);
     float curtainDensity = mix(0.28, 1.35, rayPattern) * above * heightFade;
 
     // Natural brightening/fading waves along the length of the ribbon
-    float flowWave = smoothstep(0.18, 0.84, fbm(vec2(p.x * 1.9 + time * 0.09 + phase * 3.1, phase)));
+    float flowWave = smoothstep(0.18, 0.84, fbm3(vec2(p.x * 1.9 + time * 0.09 + phase * 3.1, phase)));
     float longitudinal = mix(0.22, 1.0, flowWave) * smoothstep(1.32, 0.52, abs(p.x));
 
     float hRatio = clamp(max(upDist, 0.0) / max(curtainHeight * 1.65, 0.05), 0.0, 1.0);
@@ -124,6 +141,7 @@ vec3 auroraCurtain(
 void main() {
     vec2 res = max(uResolution, vec2(1.0));
     vec2 aspect = vec2(res.x / res.y, 1.0);
+    vec2 screenUv = (qt_TexCoord0 - 0.5) * aspect;
     vec2 offsetClamped = clamp(uOffset, vec2(-1.5), vec2(1.5));
     vec2 uv = ((qt_TexCoord0 - 0.5) - vec2(offsetClamped.x, -offsetClamped.y) * 0.5) * aspect;
 
@@ -131,20 +149,20 @@ void main() {
     float bal = clamp(uColorBalance, -1.0, 1.0);
 
     vec3 bgCol = clamp(uColorBg.rgb, 0.0, 1.0);
-    vec3 primaryCol = pow(max(clamp(uColorPrimary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 secondaryCol = pow(max(clamp(uColorSecondary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 accentCol = pow(max(clamp(uColorAccent.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
+    vec3 primaryCol = clamp(uColorPrimary.rgb, 1e-4, 1.0);
+    vec3 secondaryCol = clamp(uColorSecondary.rgb, 1e-4, 1.0);
+    vec3 accentCol = clamp(uColorAccent.rgb, 1e-4, 1.0);
 
     // Deep cosmos backdrop tinted directly by Space Void (uColorBg)
     vec3 skyTop = bgCol * 0.68;
     vec3 skyBot = bgCol * 1.22 + mix(primaryCol, secondaryCol, bal * 0.5 + 0.5) * 0.03;
     vec3 col = mix(skyTop, skyBot, smoothstep(-0.55, 0.55, qt_TexCoord0.y - 0.5));
 
-    // Faint diagonal cosmic Milky Way dust veil
+    // Faint diagonal cosmic Milky Way dust veil (tightened early-out)
     vec2 dustRot = rot2(-0.34) * uv;
-    if (abs(dustRot.y) < 1.2) {
+    if (abs(dustRot.y) < 0.92) {
         vec2 dustP = dustRot * 1.9 + vec2(t * 0.010, -t * 0.006);
-        float mist = fbm(dustP + 0.75 * fbm(dustP * 1.7));
+        float mist = fbm4(dustP + 0.75 * fbm3(dustP * 1.7));
         float mistBand = exp(-pow(dustRot.y * 2.3, 2.0));
         vec3 mistCol = mix(primaryCol * 0.50, secondaryCol * 0.46, clamp(0.45 + bal * 0.45, 0.0, 1.0));
         col += mistCol * smoothstep(0.34, 0.84, mist) * mistBand * 0.28;
@@ -180,5 +198,12 @@ void main() {
         cyanEdge * 0.88, cobaltMid * 0.92, violetTop * 0.88
     ) * 0.52;
 
-    fragColor = vec4(encodeHdr(col), 1.0);
+    float vig = clamp(1.0 - 0.25 * dot(screenUv * vec2(0.82, 1.0), screenUv * vec2(0.82, 1.0)), 0.68, 1.0);
+    col *= vig * clamp(uBrightness, 0.35, 1.85);
+    col = aces(col);
+    float ign = interleavedGradientNoise(gl_FragCoord.xy);
+    float triDither = (ign < 0.5) ? (sqrt(2.0 * ign) - 1.0) : (1.0 - sqrt(2.0 - 2.0 * ign));
+    col = clamp(col + triDither * (1.0 / 255.0), 0.0, 1.0);
+
+    fragColor = vec4(col, 1.0);
 }

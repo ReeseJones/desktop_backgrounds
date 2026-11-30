@@ -83,6 +83,9 @@ Item {
     readonly property color effectiveColorPrimary: root.shiftColorHue(root.colorPrimary, root.colorHueShiftTurns)
     readonly property color effectiveColorSecondary: root.shiftColorHue(root.colorSecondary, root.colorHueShiftTurns)
     readonly property color effectiveColorAccent: root.shiftColorHue(root.colorAccent, root.colorHueShiftTurns)
+    readonly property color effectiveLinearPrimary: root.gammaBoostColor(root.effectiveColorPrimary)
+    readonly property color effectiveLinearSecondary: root.gammaBoostColor(root.effectiveColorSecondary)
+    readonly property color effectiveLinearAccent: root.gammaBoostColor(root.effectiveColorAccent)
 
     readonly property real clampedCycleClock: Math.max(0.0, cycleClock)
     readonly property int cycleSlot: Math.floor(clampedCycleClock / slotDuration)
@@ -97,14 +100,19 @@ Item {
     property int manualBaseIndex: 0
     property int manualNextIndex: 0
     property real manualBlend: 0.0
+    property int manualLiveSlot: 0
     property bool _initialized: false
     property bool _wasAuto: preset < 0
 
     readonly property int activeBaseIndex: autoCycle ? autoBaseIndex : manualBaseIndex
     readonly property int activeNextIndex: autoCycle ? autoNextIndex : manualNextIndex
     readonly property real activeBlend: autoCycle ? autoSmoothBlend : manualBlend
-
+    readonly property int activeLiveSlot: autoCycle ? (cycleSlot % 2) : manualLiveSlot
+    readonly property int liveSlot0Scene: (activeLiveSlot === 0) ? activeBaseIndex : activeNextIndex
+    readonly property int liveSlot1Scene: (activeLiveSlot === 1) ? activeBaseIndex : activeNextIndex
     readonly property bool isTransitioning: activeBlend > 0.0005
+    readonly property bool liveSlot0Active: isLiveMode && ((activeLiveSlot === 0) || isTransitioning)
+    readonly property bool liveSlot1Active: isLiveMode && ((activeLiveSlot === 1) || isTransitioning)
     readonly property bool needsHighFps: isLiveMode && visible && windowVisible && !paused && (speed > 0.001 || isTransitioning)
     readonly property bool liveVsyncClouds: needsHighFps && fpsLimit <= 0
     readonly property bool needsLowFpsCycleTick: isLiveMode && visible && windowVisible && !paused && (autoCycle || rotateColors) && !needsHighFps
@@ -170,6 +178,13 @@ Item {
         root.activeStaticSlot === 0 ? root.slot0ColorStep : root.slot1ColorStep
     )
 
+    function gammaBoostColor(c: color): color {
+        const r = Math.pow(Math.max(0.0001, Math.min(1.0, c.r)), 1.25);
+        const g = Math.pow(Math.max(0.0001, Math.min(1.0, c.g)), 1.25);
+        const b = Math.pow(Math.max(0.0001, Math.min(1.0, c.b)), 1.25);
+        return Qt.rgba(r, g, b, c.a);
+    }
+
     function shiftColorHue(baseColor: color, hueTurns: real): color {
         if (Math.abs(hueTurns) < 0.00001 || baseColor.hslHue < 0.0 || baseColor.hslSaturation <= 0.0001) {
             return baseColor;
@@ -187,6 +202,10 @@ Item {
 
     function colorForStaticStep(baseColor: color, step: int): color {
         return root.shiftColorHue(baseColor, root.colorShiftForStaticStep(step));
+    }
+
+    function linearColorForStaticStep(baseColor: color, step: int): color {
+        return root.gammaBoostColor(root.colorForStaticStep(baseColor, step));
     }
 
     function clampSceneIndex(idx: int): int {
@@ -317,9 +336,11 @@ Item {
         } else if (nextStage === 3) {
             const isStatic = root.renderMode === 0;
             if (!isStatic && root._bakeLiveClouds) {
-                liveBaseCloudSource.scheduleUpdate();
-                if (root.isTransitioning) {
-                    liveNextCloudSource.scheduleUpdate();
+                if (root.liveSlot0Active) {
+                    liveSlot0CloudSource.scheduleUpdate();
+                }
+                if (root.liveSlot1Active) {
+                    liveSlot1CloudSource.scheduleUpdate();
                 }
             }
             if (isStatic) {
@@ -838,6 +859,7 @@ Item {
         if (root.renderMode !== 0) {
             if (root.paused && manualFadeAnim.running) {
                 manualFadeAnim.stop();
+                root.manualLiveSlot = 1 - root.manualLiveSlot;
                 root.manualBaseIndex = root.manualNextIndex;
                 root.manualBlend = 0.0;
             }
@@ -859,19 +881,19 @@ Item {
     }
 
     onActiveBaseIndexChanged: {
-        if (root.renderMode !== 0) {
+        if (root.renderMode !== 0 && (root.paused || !root.checkNeedsHighFps() || root.slotBlend <= 0.001)) {
             root.scheduleLiveRebake();
         }
     }
 
     onActiveNextIndexChanged: {
-        if (root.renderMode !== 0 && root.isTransitioning) {
+        if (root.renderMode !== 0 && root.isTransitioning && (root.paused || !root.checkNeedsHighFps())) {
             root.scheduleLiveRebake();
         }
     }
 
     onIsTransitioningChanged: {
-        if (root.renderMode !== 0) {
+        if (root.renderMode !== 0 && root.isTransitioning && (root.paused || !root.checkNeedsHighFps() || !root.checkLiveVsyncClouds())) {
             root.scheduleLiveRebake();
         }
     }
@@ -932,6 +954,11 @@ Item {
         const startIdx = root._wasAuto
                          ? (root.autoSmoothBlend >= 0.5 ? root.autoNextIndex : root.autoBaseIndex)
                          : root.manualBaseIndex;
+        if (root._wasAuto) {
+            root.manualLiveSlot = (root.autoSmoothBlend >= 0.5)
+                                  ? (1 - (root.cycleSlot % 2))
+                                  : (root.cycleSlot % 2);
+        }
         root._wasAuto = false;
 
         if (!root.paused && targetIdx !== startIdx && root.slotBlend > 0.001) {
@@ -979,6 +1006,7 @@ Item {
         to: 1.0
         easing.type: Easing.InOutSine
         onFinished: {
+            root.manualLiveSlot = 1 - root.manualLiveSlot;
             root.manualBaseIndex = root.manualNextIndex;
             root.manualBlend = 0.0;
         }
@@ -1179,13 +1207,13 @@ Item {
                      : Qt.size(1, 1)
     }
 
-    // Mode B (Live) cloud passes + offscreen FBO sources
+    // Mode B (Live) ping-pong cloud passes + offscreen FBO sources
     ShaderEffect {
-        id: liveBaseCloudShader
+        id: liveSlot0CloudShader
         width: Math.max(1, root.width)
         height: Math.max(1, root.height)
         z: -20
-        visible: root.isLiveMode
+        visible: root.liveSlot0Active
         opacity: 1.0
         blending: false
         supportsAtlasTextures: false
@@ -1196,44 +1224,45 @@ Item {
         readonly property real uColorBalance: root.colorBalance
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.effectiveColorBg
-        readonly property color uColorPrimary: root.effectiveColorPrimary
-        readonly property color uColorSecondary: root.effectiveColorSecondary
-        readonly property color uColorAccent: root.effectiveColorAccent
+        readonly property color uColorPrimary: root.effectiveLinearPrimary
+        readonly property color uColorSecondary: root.effectiveLinearSecondary
+        readonly property color uColorAccent: root.effectiveLinearAccent
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property var uNoiseTex: noiseLutSource
 
-        fragmentShader: root.shaderUrls[root.activeBaseIndex]
+        fragmentShader: root.shaderUrls[root.liveSlot0Scene]
 
         onStatusChanged: {
             if (status === ShaderEffect.Error) {
-                console.warn("CosmicShaderView live base cloud error:", log);
+                console.warn("CosmicShaderView live slot0 cloud error:", log);
             }
         }
     }
 
     ShaderEffectSource {
-        id: liveBaseCloudSource
+        id: liveSlot0CloudSource
         width: 1
         height: 1
         z: -10
         visible: true
         opacity: 1.0
-        sourceItem: liveBaseCloudShader
+        sourceItem: liveSlot0CloudShader
         hideSource: true
-        live: root.liveVsyncClouds || (root.isLiveMode && root._bakeLiveClouds && root.bakeStage === 3)
+        live: (root.liveVsyncClouds && root.liveSlot0Active)
+              || (root.isLiveMode && root._bakeLiveClouds && root.liveSlot0Active && root.bakeStage === 3)
         smooth: true
         mipmap: false
-        textureSize: (root.isLiveMode && root.physWidth > 1 && root.physHeight > 1)
+        textureSize: (root.liveSlot0Active && root.physWidth > 1 && root.physHeight > 1)
                      ? Qt.size(root.liveCloudWidth, root.liveCloudHeight)
                      : Qt.size(1, 1)
     }
 
     ShaderEffect {
-        id: liveNextCloudShader
+        id: liveSlot1CloudShader
         width: Math.max(1, root.width)
         height: Math.max(1, root.height)
         z: -20
-        visible: root.isLiveMode && root.isTransitioning
+        visible: root.liveSlot1Active
         opacity: 1.0
         blending: false
         supportsAtlasTextures: false
@@ -1244,35 +1273,35 @@ Item {
         readonly property real uColorBalance: root.colorBalance
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.effectiveColorBg
-        readonly property color uColorPrimary: root.effectiveColorPrimary
-        readonly property color uColorSecondary: root.effectiveColorSecondary
-        readonly property color uColorAccent: root.effectiveColorAccent
+        readonly property color uColorPrimary: root.effectiveLinearPrimary
+        readonly property color uColorSecondary: root.effectiveLinearSecondary
+        readonly property color uColorAccent: root.effectiveLinearAccent
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property var uNoiseTex: noiseLutSource
 
-        fragmentShader: root.shaderUrls[root.activeNextIndex]
+        fragmentShader: root.shaderUrls[root.liveSlot1Scene]
 
         onStatusChanged: {
             if (status === ShaderEffect.Error) {
-                console.warn("CosmicShaderView live next cloud error:", log);
+                console.warn("CosmicShaderView live slot1 cloud error:", log);
             }
         }
     }
 
     ShaderEffectSource {
-        id: liveNextCloudSource
+        id: liveSlot1CloudSource
         width: 1
         height: 1
         z: -10
         visible: true
         opacity: 1.0
-        sourceItem: liveNextCloudShader
+        sourceItem: liveSlot1CloudShader
         hideSource: true
-        live: (root.liveVsyncClouds && root.isTransitioning)
-              || (root.isLiveMode && root._bakeLiveClouds && root.isTransitioning && root.bakeStage === 3)
+        live: (root.liveVsyncClouds && root.liveSlot1Active)
+              || (root.isLiveMode && root._bakeLiveClouds && root.liveSlot1Active && root.bakeStage === 3)
         smooth: true
         mipmap: false
-        textureSize: (root.isLiveMode && root.isTransitioning && root.physWidth > 1 && root.physHeight > 1)
+        textureSize: (root.liveSlot1Active && root.physWidth > 1 && root.physHeight > 1)
                      ? Qt.size(root.liveCloudWidth, root.liveCloudHeight)
                      : Qt.size(1, 1)
     }
@@ -1294,9 +1323,9 @@ Item {
         readonly property real uColorBalance: root.colorBalance
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.colorForStaticStep(root.colorBg, root.slot0ColorStep)
-        readonly property color uColorPrimary: root.colorForStaticStep(root.colorPrimary, root.slot0ColorStep)
-        readonly property color uColorSecondary: root.colorForStaticStep(root.colorSecondary, root.slot0ColorStep)
-        readonly property color uColorAccent: root.colorForStaticStep(root.colorAccent, root.slot0ColorStep)
+        readonly property color uColorPrimary: root.linearColorForStaticStep(root.colorPrimary, root.slot0ColorStep)
+        readonly property color uColorSecondary: root.linearColorForStaticStep(root.colorSecondary, root.slot0ColorStep)
+        readonly property color uColorAccent: root.linearColorForStaticStep(root.colorAccent, root.slot0ColorStep)
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property var uNoiseTex: noiseLutSource
 
@@ -1333,6 +1362,7 @@ Item {
         z: -20
         visible: root.isStaticMode && root.slot0Allocated
         opacity: 1.0
+        blending: false
         supportsAtlasTextures: false
 
         readonly property real uTime: root.slot0Time
@@ -1341,9 +1371,9 @@ Item {
         readonly property real uSceneMode: root.slot0Scene
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.colorForStaticStep(root.colorBg, root.slot0ColorStep)
-        readonly property color uColorPrimary: root.colorForStaticStep(root.colorPrimary, root.slot0ColorStep)
-        readonly property color uColorSecondary: root.colorForStaticStep(root.colorSecondary, root.slot0ColorStep)
-        readonly property color uColorAccent: root.colorForStaticStep(root.colorAccent, root.slot0ColorStep)
+        readonly property color uColorPrimary: root.linearColorForStaticStep(root.colorPrimary, root.slot0ColorStep)
+        readonly property color uColorSecondary: root.linearColorForStaticStep(root.colorSecondary, root.slot0ColorStep)
+        readonly property color uColorAccent: root.linearColorForStaticStep(root.colorAccent, root.slot0ColorStep)
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property real uTwinkleEnabled: 0.0
         readonly property var uCloudTex: slot0CloudSource
@@ -1374,9 +1404,9 @@ Item {
         readonly property real uColorBalance: root.colorBalance
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.colorForStaticStep(root.colorBg, root.slot1ColorStep)
-        readonly property color uColorPrimary: root.colorForStaticStep(root.colorPrimary, root.slot1ColorStep)
-        readonly property color uColorSecondary: root.colorForStaticStep(root.colorSecondary, root.slot1ColorStep)
-        readonly property color uColorAccent: root.colorForStaticStep(root.colorAccent, root.slot1ColorStep)
+        readonly property color uColorPrimary: root.linearColorForStaticStep(root.colorPrimary, root.slot1ColorStep)
+        readonly property color uColorSecondary: root.linearColorForStaticStep(root.colorSecondary, root.slot1ColorStep)
+        readonly property color uColorAccent: root.linearColorForStaticStep(root.colorAccent, root.slot1ColorStep)
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property var uNoiseTex: noiseLutSource
 
@@ -1413,6 +1443,7 @@ Item {
         z: -20
         visible: root.isStaticMode && root.slot1Allocated
         opacity: 1.0
+        blending: false
         supportsAtlasTextures: false
 
         readonly property real uTime: root.slot1Time
@@ -1421,9 +1452,9 @@ Item {
         readonly property real uSceneMode: root.slot1Scene
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.colorForStaticStep(root.colorBg, root.slot1ColorStep)
-        readonly property color uColorPrimary: root.colorForStaticStep(root.colorPrimary, root.slot1ColorStep)
-        readonly property color uColorSecondary: root.colorForStaticStep(root.colorSecondary, root.slot1ColorStep)
-        readonly property color uColorAccent: root.colorForStaticStep(root.colorAccent, root.slot1ColorStep)
+        readonly property color uColorPrimary: root.linearColorForStaticStep(root.colorPrimary, root.slot1ColorStep)
+        readonly property color uColorSecondary: root.linearColorForStaticStep(root.colorSecondary, root.slot1ColorStep)
+        readonly property color uColorAccent: root.linearColorForStaticStep(root.colorAccent, root.slot1ColorStep)
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property real uTwinkleEnabled: 0.0
         readonly property var uCloudTex: slot1CloudSource
@@ -1438,71 +1469,75 @@ Item {
         }
     }
 
-    // Opaque deep-space fallback background (also occludes 1x1 offscreen FBO sources at z: -10)
+    // Opaque deep-space fallback background before first frame completes
     Rectangle {
         anchors.fill: parent
         z: -5
+        visible: !root._initialBakeComplete
         color: root.isStaticMode ? root.activeStaticBgColor : root.effectiveColorBg
     }
 
-    // Mode B visual layers
+    // Mode B visual layers (ping-pong composite slots eliminate stale-frame pops on rollover)
     ShaderEffect {
-        id: liveBaseComposite
+        id: liveSlot0Composite
         anchors.fill: parent
-        z: 1
-        visible: root.isLiveMode
+        z: (root.activeLiveSlot === 0) ? 1 : 2
+        visible: root.liveSlot0Active
+        opacity: (root.activeLiveSlot === 0) ? 1.0 : root.activeBlend
+        blending: root.activeLiveSlot !== 0
         supportsAtlasTextures: false
 
         readonly property real uTime: root.elapsedTime
         readonly property real uBrightness: root.brightness
         readonly property real uColorBalance: root.colorBalance
-        readonly property real uSceneMode: root.activeBaseIndex
+        readonly property real uSceneMode: root.liveSlot0Scene
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.effectiveColorBg
-        readonly property color uColorPrimary: root.effectiveColorPrimary
-        readonly property color uColorSecondary: root.effectiveColorSecondary
-        readonly property color uColorAccent: root.effectiveColorAccent
+        readonly property color uColorPrimary: root.effectiveLinearPrimary
+        readonly property color uColorSecondary: root.effectiveLinearSecondary
+        readonly property color uColorAccent: root.effectiveLinearAccent
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property real uTwinkleEnabled: root.speed > 0.001 ? 1.0 : 0.0
-        readonly property var uCloudTex: liveBaseCloudSource
-        readonly property var uStarsTex: root.activeBaseIndex === 1 ? starBakeDeflected : starBakeNormal
+        readonly property var uCloudTex: liveSlot0CloudSource
+        readonly property var uStarsTex: root.liveSlot0Scene === 1 ? starBakeDeflected : starBakeNormal
 
         fragmentShader: root.compositeShaderUrl
 
         onStatusChanged: {
             if (status === ShaderEffect.Error) {
-                console.warn("CosmicShaderView live base composite error:", log);
+                console.warn("CosmicShaderView live slot0 composite error:", log);
             }
         }
     }
 
     ShaderEffect {
-        id: liveNextComposite
+        id: liveSlot1Composite
         anchors.fill: parent
-        z: 2
-        visible: root.isLiveMode && root.isTransitioning
-        opacity: root.activeBlend
+        z: (root.activeLiveSlot === 1) ? 1 : 2
+        visible: root.liveSlot1Active
+        opacity: (root.activeLiveSlot === 1) ? 1.0 : root.activeBlend
+        blending: root.activeLiveSlot !== 1
         supportsAtlasTextures: false
 
         readonly property real uTime: root.elapsedTime
         readonly property real uBrightness: root.brightness
         readonly property real uColorBalance: root.colorBalance
-        readonly property real uSceneMode: root.activeNextIndex
+        readonly property real uSceneMode: root.liveSlot1Scene
         readonly property vector2d uResolution: Qt.vector2d(root.physWidth, root.physHeight)
         readonly property color uColorBg: root.effectiveColorBg
-        readonly property color uColorPrimary: root.effectiveColorPrimary
-        readonly property color uColorSecondary: root.effectiveColorSecondary
-        readonly property color uColorAccent: root.effectiveColorAccent
+        readonly property color uColorPrimary: root.effectiveLinearPrimary
+        readonly property color uColorSecondary: root.effectiveLinearSecondary
+        readonly property color uColorAccent: root.effectiveLinearAccent
         readonly property vector2d uOffset: Qt.vector2d(root.offsetX, root.offsetY)
         readonly property real uTwinkleEnabled: root.speed > 0.001 ? 1.0 : 0.0
-        readonly property var uCloudTex: liveNextCloudSource
-        readonly property var uStarsTex: root.activeNextIndex === 1 ? starBakeDeflected : starBakeNormal
+        readonly property var uCloudTex: liveSlot1CloudSource
+        readonly property var uStarsTex: root.liveSlot1Scene === 1 ? starBakeDeflected : starBakeNormal
 
         fragmentShader: root.compositeShaderUrl
 
         onStatusChanged: {
             if (status === ShaderEffect.Error) {
-                console.warn("CosmicShaderView live next composite error:", log);
+                console.warn("CosmicShaderView live slot1 composite error:", log);
             }
         }
     }
@@ -1567,9 +1602,11 @@ Item {
             lastTickMs = now;
             root.advanceTime(dt);
             if (!root.bakeActive && root._noiseLutBaked && root.physWidth > 1 && root.physHeight > 1) {
-                liveBaseCloudSource.scheduleUpdate();
-                if (root.isTransitioning) {
-                    liveNextCloudSource.scheduleUpdate();
+                if (root.liveSlot0Active) {
+                    liveSlot0CloudSource.scheduleUpdate();
+                }
+                if (root.liveSlot1Active) {
+                    liveSlot1CloudSource.scheduleUpdate();
                 }
             }
         }

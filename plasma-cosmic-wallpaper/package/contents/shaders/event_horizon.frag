@@ -28,24 +28,24 @@ mat2 rot2(float a) {
     return mat2(c, -s, s, c);
 }
 
-// Hardware bilinearly-filtered C^2 quintic value noise backed by pre-baked 256x256 RGBA LUT
+// Hardware bilinearly-filtered C^2 quintic value noise backed by 256x256 RGBA LUT (hardware Repeat)
 vec4 vnoise4(vec2 p) {
-    vec2 i = mod(floor(p), 256.0);
+    vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    return texture(uNoiseTex, (i + u + 0.5) / 256.0);
+    return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
-float fbm(vec2 p) {
+float fbm3(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
-    for (int i = 0; i < 5; ++i) {
-        v += amp * vnoise4(p).r;
+    for (int i = 0; i < 3; ++i) {
+        v += amp * vnoise4(p).g;
         p = m * p + vec2(11.3, 27.9);
         amp *= 0.5;
     }
-    return v * (0.984375 / 0.96875);
+    return v / 0.875;
 }
 
 float fbm4(vec2 p) {
@@ -53,7 +53,7 @@ float fbm4(vec2 p) {
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
     for (int i = 0; i < 4; ++i) {
-        v += amp * vnoise4(p).g;
+        v += amp * vnoise4(p).r;
         p = m * p + vec2(11.3, 27.9);
         amp *= 0.5;
     }
@@ -73,9 +73,14 @@ float ridgedFbm3(vec2 p) {
     return v;
 }
 
-vec3 encodeHdr(vec3 c) {
-    c = max(c, vec3(0.0));
-    return sqrt(c / (1.0 + c));
+// Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// Interleaved Gradient Noise by Jorge Jimenez
+float interleavedGradientNoise(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
@@ -93,9 +98,9 @@ void main() {
     float rShadow = 0.165;
 
     vec3 bgCol = clamp(uColorBg.rgb, 0.0, 1.0);
-    vec3 primaryCol = pow(max(clamp(uColorPrimary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 secondaryCol = pow(max(clamp(uColorSecondary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 accentCol = pow(max(clamp(uColorAccent.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
+    vec3 primaryCol = clamp(uColorPrimary.rgb, 1e-4, 1.0);
+    vec3 secondaryCol = clamp(uColorSecondary.rgb, 1e-4, 1.0);
+    vec3 accentCol = clamp(uColorAccent.rgb, 1e-4, 1.0);
 
     vec3 deepVoid = bgCol;
     vec3 sapphireCol = mix(primaryCol, mix(primaryCol, secondaryCol, 0.35), bal * 0.5 + 0.5);
@@ -110,19 +115,19 @@ void main() {
     if (rScreen >= rShadow - 0.01) {
         float outerAngle = mod(t * 0.09, TWO_PI) + 0.65 / (rScreen + 0.35);
         vec2 outerSwirl = rot2(outerAngle) * tiltUV;
-        float bgMist = fbm(outerSwirl * 2.6 + vec2(t * 0.04, -t * 0.03));
+        float bgMist = fbm4(outerSwirl * 2.6 + vec2(t * 0.04, -t * 0.03));
         float bgVeil = smoothstep(0.32, 0.86, bgMist) * exp(-rScreen * 0.95) * smoothstep(rShadow, rShadow + 0.28, rScreen);
         col += mix(sapphireCol, violetCol, clamp(0.45 + bal * 0.35, 0.0, 1.0)) * bgVeil * 0.34;
     }
 
     vec2 normUV = tiltUV / max(rScreen, 1e-4);
 
-    // Gravitationally lensed upper and lower arches (spatial early-out outside halo band)
-    if (rScreen > rShadow - 0.006 && rScreen < 0.80) {
+    // Gravitationally lensed upper and lower arches (tightened spatial early-out outside halo band)
+    if (rScreen > rShadow - 0.006 && rScreen < 0.62) {
         float lensDelta = max(rScreen - rShadow, 0.0);
         float lensAngle = mod(t * 0.42, TWO_PI) + 1.15 / (rScreen + 0.28);
         vec2 lensCoord = rot2(lensAngle) * (normUV * (0.30 + lensDelta * 1.65));
-        float lensWarp = fbm4(lensCoord * 2.1 + vec2(1.7, -2.3));
+        float lensWarp = fbm3(lensCoord * 2.1 + vec2(1.7, -2.3));
         float lensNoise = fbm4(lensCoord * 2.5 + vec2(lensWarp * 0.55, -lensWarp * 0.45));
         float lensFilament = smoothstep(0.24, 0.84, fbm4(lensCoord * 3.4 + vec2(-lensWarp * 0.60, t * 0.08)));
 
@@ -135,13 +140,13 @@ void main() {
         col += lensGlow * behindHorizon;
     }
 
-    // Tilted 3D relativistic accretion disk (spatial early-out outside disk annulus)
+    // Tilted 3D relativistic accretion disk (tightened spatial early-out outside disk annulus)
     vec2 diskP = vec2(tiltUV.x, tiltUV.y * 3.10);
     float rDisk = length(diskP);
     float frontAlpha = 0.0;
     vec3 diskContrib = vec3(0.0);
 
-    if (rDisk > 0.12 && rDisk < 0.965) {
+    if (rDisk > 0.135 && rDisk < 0.93) {
         float baseTwist = 1.45 / (rDisk + 0.34);
         float outerMix = smoothstep(0.23, 0.54, rDisk);
 
@@ -150,7 +155,7 @@ void main() {
         if (outerMix < 0.999) {
             float innerAngle = mod(t * 0.92, TWO_PI) + baseTwist;
             vec2 innerP = rot2(innerAngle) * diskP;
-            float innerWarp = fbm4(innerP * 2.1 + vec2(3.1, -1.9));
+            float innerWarp = fbm3(innerP * 2.1 + vec2(3.1, -1.9));
             innerGas = fbm4(innerP * 2.7 + vec2(innerWarp * 0.55, -innerWarp * 0.45));
             innerWisps = ridgedFbm3(innerP * 3.0 + vec2(innerGas * 0.60, -innerGas * 0.45));
         }
@@ -160,7 +165,7 @@ void main() {
         if (outerMix > 0.001) {
             float outerDiskAngle = mod(t * 0.40, TWO_PI) + baseTwist * 0.85;
             vec2 outerP = rot2(outerDiskAngle) * diskP;
-            float outerWarp = fbm4(outerP * 1.8 + vec2(-4.2, 2.7));
+            float outerWarp = fbm3(outerP * 1.8 + vec2(-4.2, 2.7));
             outerGas = fbm4(outerP * 2.4 + vec2(outerWarp * 0.55, -outerWarp * 0.45));
             outerWisps = ridgedFbm3(outerP * 2.8 + vec2(outerGas * 0.55, -outerGas * 0.40));
         }
@@ -169,7 +174,7 @@ void main() {
         float dFilaments = mix(innerWisps, outerWisps, outerMix);
 
         float innerCutoff = smoothstep(0.180, 0.265, rDisk);
-        float outerFalloff = exp(-max(rDisk - 0.23, 0.0) * 2.85) * smoothstep(0.96, 0.48, rDisk);
+        float outerFalloff = exp(-max(rDisk - 0.23, 0.0) * 2.85) * smoothstep(0.925, 0.48, rDisk);
 
         float baseBody = smoothstep(0.14, 0.86, dGas);
         float softWisps = smoothstep(0.24, 0.92, dFilaments);
@@ -201,5 +206,12 @@ void main() {
     float coreHalo = exp(-rScreen * 3.1) * behindHorizon;
     col += mix(sapphireCol, violetCol, 0.4 + 0.3 * bal) * coreHalo * 0.14;
 
-    fragColor = vec4(encodeHdr(col), clamp(frontAlpha, 0.0, 1.0));
+    float vig = clamp(1.0 - 0.28 * dot(screenUv * vec2(0.80, 1.0), screenUv * vec2(0.80, 1.0)), 0.65, 1.0);
+    col *= vig * clamp(uBrightness, 0.35, 1.85);
+    col = aces(col);
+    float ign = interleavedGradientNoise(gl_FragCoord.xy);
+    float triDither = (ign < 0.5) ? (sqrt(2.0 * ign) - 1.0) : (1.0 - sqrt(2.0 - 2.0 * ign));
+    col = clamp(col + triDither * (1.0 / 255.0), 0.0, 1.0);
+
+    fragColor = vec4(col, clamp(frontAlpha, 0.0, 1.0));
 }

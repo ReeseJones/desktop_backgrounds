@@ -26,47 +26,59 @@ mat2 rot2(float a) {
     return mat2(c, -s, s, c);
 }
 
-// Hardware bilinearly-filtered C^2 quintic value noise backed by pre-baked 256x256 RGBA LUT
+// Hardware bilinearly-filtered C^2 quintic value noise backed by 256x256 RGBA LUT (hardware Repeat)
 vec4 vnoise4(vec2 p) {
-    vec2 i = mod(floor(p), 256.0);
+    vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    return texture(uNoiseTex, (i + u + 0.5) / 256.0);
+    return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
-float fbm(vec2 p) {
+float fbm3(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         v += amp * vnoise4(p).r;
         p = m * p + vec2(13.7, 29.3);
         amp *= 0.5;
     }
-    return v * (0.984375 / 0.96875);
+    return v / 0.875;
 }
 
-// Evaluate two offset fields simultaneously using R and G channels in 5 texture fetches
-vec2 fbm2(vec2 p1, vec2 p2) {
+float fbm4(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 4; ++i) {
+        v += amp * vnoise4(p).r;
+        p = m * p + vec2(13.7, 29.3);
+        amp *= 0.5;
+    }
+    return v / 0.9375;
+}
+
+// Evaluate two offset 3-octave warp fields using R and G channels
+vec2 fbm3_2(vec2 p1, vec2 p2) {
     vec2 v = vec2(0.0);
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 3; ++i) {
         v.x += amp * vnoise4(p1).r;
         v.y += amp * vnoise4(p2).g;
         p1 = m * p1 + vec2(13.7, 29.3);
         p2 = m * p2 + vec2(13.7, 29.3);
         amp *= 0.5;
     }
-    return v * (0.984375 / 0.96875);
+    return v / 0.875;
 }
 
-float ridgedFbm(vec2 p) {
+float ridgedFbm4(vec2 p) {
     float v = 0.0;
     float amp = 0.55;
     float weight = 1.0;
     mat2 m = mat2(0.80, -0.60, 0.60, 0.80) * 2.06;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
         float n = 1.0 - abs(2.0 * vnoise4(p).b - 1.0);
         n = n * n * weight;
         weight = clamp(n * 1.45, 0.15, 1.0);
@@ -74,12 +86,17 @@ float ridgedFbm(vec2 p) {
         p = m * p + vec2(7.1, 19.4);
         amp *= 0.48;
     }
-    return v;
+    return v * 1.03;
 }
 
-vec3 encodeHdr(vec3 c) {
-    c = max(c, vec3(0.0));
-    return sqrt(c / (1.0 + c));
+// Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// Interleaved Gradient Noise by Jorge Jimenez
+float interleavedGradientNoise(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
@@ -93,9 +110,9 @@ void main() {
     float bal = clamp(uColorBalance, -1.0, 1.0);
 
     vec3 bgCol = clamp(uColorBg.rgb, 0.0, 1.0);
-    vec3 primaryCol = pow(max(clamp(uColorPrimary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 secondaryCol = pow(max(clamp(uColorSecondary.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
-    vec3 accentCol = pow(max(clamp(uColorAccent.rgb, 0.0, 1.0), vec3(1e-4)), vec3(1.25));
+    vec3 primaryCol = clamp(uColorPrimary.rgb, 1e-4, 1.0);
+    vec3 secondaryCol = clamp(uColorSecondary.rgb, 1e-4, 1.0);
+    vec3 accentCol = clamp(uColorAccent.rgb, 1e-4, 1.0);
 
     // Deep-space backdrop tinted directly by Space Void (uColorBg)
     vec3 col = mix(bgCol * 0.72, bgCol * 1.25 + primaryCol * 0.025,
@@ -108,20 +125,20 @@ void main() {
     float corridor = exp(-bandDist * bandDist * 4.4);
     float broadAura = exp(-bandDist * bandDist * 1.25);
 
-    // Double domain-warped volumetric nebula clouds
+    // Double domain-warped volumetric nebula clouds (trimmed float32 FBM octaves)
     vec2 p = np * 2.15 + vec2(t * 0.18, -t * 0.08);
-    vec2 q = fbm2(
+    vec2 q = fbm3_2(
         p + vec2(t * 0.22, -t * 0.15),
         p + vec2(5.2, 1.3) + vec2(-t * 0.16, t * 0.20)
     );
-    vec2 r = fbm2(
+    vec2 r = fbm3_2(
         p + 2.05 * q + vec2(1.7, 9.2) + vec2(t * 0.18, t * 0.10),
         p + 2.05 * q + vec2(8.3, 2.8) + vec2(-t * 0.12, -t * 0.19)
     );
 
-    float cloudBase = fbm(p + 1.85 * r);
-    float cloudDetail = fbm(p * 1.9 + 2.4 * r - vec2(t * 0.14, 0.0));
-    float dustNoise = fbm(p * 2.35 - 1.5 * q + vec2(4.1, 7.3));
+    float cloudBase = fbm4(p + 1.85 * r);
+    float cloudDetail = fbm4(p * 1.9 + 2.4 * r - vec2(t * 0.14, 0.0));
+    float dustNoise = fbm3(p * 2.35 - 1.5 * q + vec2(4.1, 7.3));
 
     float density = smoothstep(0.24, 0.84, cloudBase * 0.72 + cloudDetail * 0.36);
     float cloudBody = density * mix(0.22, 1.0, corridor) + broadAura * 0.16 * cloudBase;
@@ -131,7 +148,7 @@ void main() {
     float dustMask = smoothstep(0.50, 0.88, dustRidge) * corridor;
 
     // Fine sinuous ionized plasma filaments along warped coordinates
-    float filRaw = ridgedFbm(p * 1.55 + 1.45 * r + vec2(0.0, t * 0.12));
+    float filRaw = ridgedFbm4(p * 1.55 + 1.45 * r + vec2(0.0, t * 0.12));
     float plasmaFilaments = pow(clamp(filRaw * 0.92, 0.0, 1.0), 3.6) * (0.28 + 0.85 * corridor);
     float hotVeins = pow(clamp(filRaw * 0.96, 0.0, 1.0), 7.5) * corridor;
 
@@ -157,5 +174,12 @@ void main() {
     // Subtle soft ambient nebula core bloom
     col += mix(deepSapphire, electricCyan, 0.35) * broadAura * 0.085;
 
-    fragColor = vec4(encodeHdr(col), 1.0 - 0.40 * dustMask);
+    float vig = clamp(1.0 - 0.26 * dot(screenUv * vec2(0.82, 1.0), screenUv * vec2(0.82, 1.0)), 0.68, 1.0);
+    col *= vig * clamp(uBrightness, 0.35, 1.85);
+    col = aces(col);
+    float ign = interleavedGradientNoise(gl_FragCoord.xy);
+    float triDither = (ign < 0.5) ? (sqrt(2.0 * ign) - 1.0) : (1.0 - sqrt(2.0 - 2.0 * ign));
+    col = clamp(col + triDither * (1.0 / 255.0), 0.0, 1.0);
+
+    fragColor = vec4(col, 1.0 - 0.40 * dustMask);
 }
