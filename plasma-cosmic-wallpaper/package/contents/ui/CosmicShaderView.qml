@@ -5,7 +5,6 @@
 
 import QtQuick
 import QtQuick.Window
-import "SharedClock.js" as SharedClock
 
 Item {
     id: root
@@ -24,7 +23,6 @@ Item {
     property color colorSecondary: "#8c24e0"
     property color colorAccent: "#0ee8ff"
     property int fpsLimit: 30
-    property bool sharedClock: true
     property bool paused: false
     property real initialTime: 0.0
     property real elapsedTime: initialTime
@@ -36,9 +34,6 @@ Item {
     property real colorCyclePeriodSeconds: 0.0
     property real initialColorTime: 0.0
     property real colorClock: initialColorTime
-
-    property int _clockId: 0
-    property bool _clockRegistered: false
 
     readonly property var shaderUrls: [
         Qt.resolvedUrl("../shaders/cosmic_nebula.frag.qsb"),
@@ -129,6 +124,28 @@ Item {
             return 60;
         }
         return Math.max(1, Math.min(60, root.fpsLimit));
+    }
+    readonly property real screenPhaseFraction: {
+        const screens = Application.screens;
+        const count = screens ? screens.length : 0;
+        if (count <= 1) {
+            return 0.0;
+        }
+        const myName = root.Screen.name;
+        const myX = root.Screen.virtualX;
+        const myY = root.Screen.virtualY;
+        for (let i = 0; i < count; ++i) {
+            const s = screens[i];
+            if (s.name === myName && s.virtualX === myX && s.virtualY === myY) {
+                return i / count;
+            }
+        }
+        for (let j = 0; j < count; ++j) {
+            if (screens[j].name === myName) {
+                return j / count;
+            }
+        }
+        return 0.0;
     }
     readonly property bool liveSlot0Active: isLiveMode && ((activeLiveSlot === 0) || isTransitioning)
     readonly property bool liveSlot1Active: isLiveMode && ((activeLiveSlot === 1) || isTransitioning)
@@ -484,32 +501,19 @@ Item {
         }
     }
 
-    function armSharedClockTimer(delayMs: int) {
-        sharedClockTimer.interval = Math.max(4, delayMs);
-        sharedClockTimer.restart();
-    }
-
-    function stopSharedClockTimer() {
-        sharedClockTimer.stop();
-    }
-
-    function syncClockSubscription() {
-        if (root._initialized && root.sharedClock && root.needsHighFps) {
-            if (root._clockId === 0) {
-                root._clockId = SharedClock.allocId();
-            }
-            SharedClock.register(
-                root._clockId,
-                root.effectiveFpsLimit,
-                root.stepLiveFrame,
-                root.armSharedClockTimer,
-                root.stopSharedClockTimer
-            );
-            root._clockRegistered = true;
-        } else if (root._clockRegistered) {
-            SharedClock.unregister(root._clockId);
-            root._clockRegistered = false;
+    function scheduleNextLiveTick(nowMs: real) {
+        if (!root._initialized || !root.needsHighFps) {
+            fpsTimer.stop();
+            return;
         }
+        const periodMs = 1000.0 / Math.max(1, root.effectiveFpsLimit);
+        const phaseMs = root.screenPhaseFraction * periodMs;
+        const toleranceMs = periodMs * 0.25;
+        const shifted = nowMs + toleranceMs - phaseMs;
+        const nextIndex = Math.floor(shifted / periodMs) + 1;
+        const targetMs = nextIndex * periodMs + phaseMs;
+        fpsTimer.interval = Math.max(4, Math.ceil(targetMs - nowMs));
+        fpsTimer.restart();
     }
 
     function scheduleInteractiveParamUpdate() {
@@ -871,11 +875,22 @@ Item {
         }
     }
 
-    onNeedsHighFpsChanged: root.syncClockSubscription()
-    onSharedClockChanged: root.syncClockSubscription()
+    onNeedsHighFpsChanged: {
+        if (root._initialized && root.needsHighFps) {
+            fpsTimer.lastTickMs = Date.now();
+            root.scheduleNextLiveTick(fpsTimer.lastTickMs);
+        } else {
+            fpsTimer.stop();
+        }
+    }
     onEffectiveFpsLimitChanged: {
-        if (root._clockRegistered) {
-            SharedClock.updateFps(root._clockId, root.effectiveFpsLimit);
+        if (root._initialized && root.needsHighFps) {
+            root.scheduleNextLiveTick(Date.now());
+        }
+    }
+    onScreenPhaseFractionChanged: {
+        if (root._initialized && root.needsHighFps) {
+            root.scheduleNextLiveTick(Date.now());
         }
     }
 
@@ -1070,13 +1085,9 @@ Item {
         } else {
             root.scheduleLiveRebake();
         }
-        root.syncClockSubscription();
-    }
-
-    Component.onDestruction: {
-        if (root._clockRegistered) {
-            SharedClock.unregister(root._clockId);
-            root._clockRegistered = false;
+        if (root.needsHighFps) {
+            fpsTimer.lastTickMs = Date.now();
+            root.scheduleNextLiveTick(fpsTimer.lastTickMs);
         }
     }
 
@@ -1682,31 +1693,21 @@ Item {
     }
 
     Timer {
-        id: sharedClockTimer
-        interval: 16
-        repeat: false
-        onTriggered: SharedClock.onLeaderTimerFired(root._clockId)
-    }
-
-    Timer {
         id: fpsTimer
         property double lastTickMs: 0
 
-        interval: Math.max(16, Math.round(1000 / Math.max(1, root.effectiveFpsLimit)))
-        repeat: true
-        running: root.needsHighFps && !root.sharedClock
-
-        onRunningChanged: {
-            if (running) {
-                lastTickMs = Date.now();
-            }
-        }
+        interval: 33
+        repeat: false
 
         onTriggered: {
+            if (!root.needsHighFps) {
+                return;
+            }
             const now = Date.now();
             const dt = Math.min(Math.max((now - lastTickMs) / 1000.0, 0.0), 0.1);
             lastTickMs = now;
             root.stepLiveFrame(dt);
+            root.scheduleNextLiveTick(Date.now());
         }
     }
 

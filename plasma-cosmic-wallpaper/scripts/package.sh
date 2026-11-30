@@ -119,7 +119,6 @@ required_entries=(
     "LICENSE"
     "contents/config/main.xml"
     "contents/ui/CosmicShaderView.qml"
-    "contents/ui/SharedClock.js"
     "contents/ui/StarFieldSprites.qml"
     "contents/ui/main.qml"
     "contents/ui/config.qml"

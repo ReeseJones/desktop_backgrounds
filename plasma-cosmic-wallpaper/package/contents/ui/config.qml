@@ -127,7 +127,7 @@ Kirigami.FormLayout {
     readonly property var fpsModel: [
         { label: qsTr("Auto (Scene-Adaptive · 15–20 FPS)"), value: -1 },
         { label: qsTr("15 FPS (Ultra Low GPU)"), value: 15 },
-        { label: qsTr("20 FPS (Low GPU · 60 Hz Synced)"), value: 20 },
+        { label: qsTr("20 FPS (Low GPU)"), value: 20 },
         { label: qsTr("24 FPS (Cinematic)"), value: 24 },
         { label: qsTr("30 FPS (Balanced)"), value: 30 },
         { label: qsTr("60 FPS (Smooth · Max Cap)"), value: 60 }
@@ -302,7 +302,6 @@ Kirigami.FormLayout {
                                   : root.cfg_CycleHoldSeconds
                 cycleBlendSeconds: root.cfg_CycleBlendSeconds
                 fpsLimit: root.cfg_FpsLimit > 0 ? Math.min(root.cfg_FpsLimit, 20) : 20
-                sharedClock: false
                 initialTime: 12.0
                 paused: !visible
             }

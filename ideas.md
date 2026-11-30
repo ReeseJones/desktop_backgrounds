@@ -14,6 +14,7 @@ Optimization ideas, empirical findings, and architectural roadmap for reducing G
 | **Baseline (`62820d7`)** | `P5` | `675–690 MHz` | `810 MHz` | `~45.8 W` (`45.59–46.06 W`) | `34–42 %` | Smooth / banding-free |
 | **8-bit FBM LUT Experiment** | `P5` | `525–555 MHz` | `810 MHz` | `~43.9 W` (`43.74–44.01 W`) | `33–44 %` | Visible 4K banding (reverted) |
 | **Stage B (`f4c3f02`, Phase 2C-2)** | `P5` | `495–510 MHz` | `810 MHz` | `~44.1 W` (`43.91–44.39 W`) | `32–41 %` | Smooth / banding-free |
+| **Stage B+ (`ee5b09c`, `Auto` 20+20 FPS)** | `P5` | `255 MHz` | `810 MHz` | `~42.0 W` (`41.93–42.08 W`) | `36–39 %` | Smooth / banding-free |
 
 ### Critical Findings From That Comparison
 
@@ -24,6 +25,8 @@ Optimization ideas, empirical findings, and architectural roadmap for reducing G
    Qt Quick `ShaderEffectSource` allocates 8-bit `RGBA8` offscreen textures (`256` integer levels). Smooth FBM values cluster in `[0.25, 0.75]`, leaving only ~128 quantization steps across wide cloud waves—creating visible contour terraces on 4K displays. Keeping `noise_lut.frag` as 1-octave lattice white noise interpolated in `float32` eliminates quantization banding. (A pre-baked FBM atlas would require `RGBA16F` via a C++ `QQuickTextureFactory` / RHI plugin.)
 3. **Preserve single-sample blue-noise TPDF IGN dithering:**
    Replacing single-sample Interleaved Gradient Noise (`sqrt` TPDF mapping) with a 2-tap difference (`ign1 - ign2`) breaks IGN's screen-space blue-noise distribution and introduces low-frequency comb-filter banding in dark gradients.
+4. **In-phase dual-monitor commits spike `P3` (`5001 MHz` VRAM) at `30+30 FPS`:**
+   Firing both `4K` and `1080p` monitors on the exact same millisecond via `SharedClock.js` doubled instantaneous VRAM write bursts, causing `P5 (810 MHz) <-> P3 (5001 MHz, ~71 W)` memory clock hunting even though core load dropped to `~79 MHz-equiv`. Replacing `SharedClock.js` with a pure-QML wall-clock anti-phase staggered `Timer` separates each monitor's commits by `period / screenCount` without inter-monitor state.
 
 ### Quick A/B Diagnostic Matrix
 
@@ -122,4 +125,4 @@ Games (*Skyrim*, *The Long Dark*, *Flight Simulator*) render auroras as **ribbon
 2. **`perf/star-tile-l2` (Option C1):** Replace `41.5 MB` native star FBOs with a `512×512` L2-resident repeating star tile.
 3. **`perf/phase1.5-tweaks`:** Lower the `540 px` 1080p cloud floor, add single-pass transition composite, and add cross-monitor fullscreen pause.
 4. **`perf/aurora-ribbon-mesh` (Phase 2A):** Convert Deep-Space Plasma Aurora to 4 `GridMesh` + `.vert.qsb` ribbons at native 4K.
-5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`, `rScreen < 0.25`) + opaque single-pass `cloud_blit.frag` + 4-channel `vnoise4` FBM packing + shared 60 Hz multi-monitor `SharedClock.js` coordinator (with Auto Scene-Adaptive `15–20 FPS` and `60 FPS` hard cap) + lowering the 1080p `540 px` cloud height floor.
+5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`, `rScreen < 0.25`) + opaque single-pass `cloud_blit.frag` + 4-channel `vnoise4` FBM packing + pure-QML wall-clock anti-phase staggered `Timer` (with Auto Scene-Adaptive `15–20 FPS` and `60 FPS` hard cap) + lowering the 1080p `540 px` cloud height floor.
