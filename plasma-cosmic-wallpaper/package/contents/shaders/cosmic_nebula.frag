@@ -18,7 +18,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 uOffset;
 };
 
-const float PI = 3.14159265359;
+layout(binding = 1) uniform sampler2D uNoiseTex;
 
 mat2 rot2(float a) {
     float c = cos(a);
@@ -26,42 +26,39 @@ mat2 rot2(float a) {
     return mat2(c, -s, s, c);
 }
 
-// "Hash without Sine" by Dave Hoskins (MIT License)
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-vec2 hash22(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy);
-}
-
-float vnoise(vec2 p) {
-    vec2 i = floor(p);
+// Hardware bilinearly-filtered C^2 quintic value noise backed by pre-baked 256x256 RGBA LUT
+vec4 vnoise4(vec2 p) {
+    vec2 i = mod(floor(p), 256.0);
     vec2 f = fract(p);
     vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-    float a = hash12(i);
-    float b = hash12(i + vec2(1.0, 0.0));
-    float c = hash12(i + vec2(0.0, 1.0));
-    float d = hash12(i + vec2(1.0, 1.0));
-
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    return texture(uNoiseTex, (i + u + 0.5) / 256.0);
 }
 
 float fbm(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 6; ++i) {
-        v += amp * vnoise(p);
+    for (int i = 0; i < 5; ++i) {
+        v += amp * vnoise4(p).r;
         p = m * p + vec2(13.7, 29.3);
         amp *= 0.5;
     }
-    return v;
+    return v * (0.984375 / 0.96875);
+}
+
+// Evaluate two offset fields simultaneously using R and G channels in 5 texture fetches
+vec2 fbm2(vec2 p1, vec2 p2) {
+    vec2 v = vec2(0.0);
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 5; ++i) {
+        v.x += amp * vnoise4(p1).r;
+        v.y += amp * vnoise4(p2).g;
+        p1 = m * p1 + vec2(13.7, 29.3);
+        p2 = m * p2 + vec2(13.7, 29.3);
+        amp *= 0.5;
+    }
+    return v * (0.984375 / 0.96875);
 }
 
 float ridgedFbm(vec2 p) {
@@ -70,7 +67,7 @@ float ridgedFbm(vec2 p) {
     float weight = 1.0;
     mat2 m = mat2(0.80, -0.60, 0.60, 0.80) * 2.06;
     for (int i = 0; i < 5; ++i) {
-        float n = 1.0 - abs(2.0 * vnoise(p) - 1.0);
+        float n = 1.0 - abs(2.0 * vnoise4(p).b - 1.0);
         n = n * n * weight;
         weight = clamp(n * 1.45, 0.15, 1.0);
         v += n * amp;
@@ -80,77 +77,9 @@ float ridgedFbm(vec2 p) {
     return v;
 }
 
-vec3 starColorFromHash(float h, vec3 accentCol, vec3 secondaryCol) {
-    vec3 coolAccent = mix(vec3(0.86, 0.94, 1.00), clamp(accentCol, 0.0, 1.0), 0.55);
-    vec3 iceNeutral = mix(vec3(0.84, 0.90, 1.00), coolAccent, 0.35);
-    vec3 pureWhite = vec3(0.96, 0.97, 1.00);
-    vec3 softSecondary = mix(vec3(0.90, 0.86, 1.00), clamp(secondaryCol, 0.0, 1.0), 0.40);
-    if (h < 0.30) {
-        return mix(coolAccent, iceNeutral, h / 0.30);
-    } else if (h < 0.72) {
-        return mix(iceNeutral, pureWhite, (h - 0.30) / 0.42);
-    }
-    return mix(pureWhite, softSecondary, (h - 0.72) / 0.28);
-}
-
-vec3 starLayer(vec2 uv, float scale, float baseProb, float corePx, float px, float spikeStrength, float time, vec3 accentCol, vec3 secondaryCol) {
-    vec2 sp = uv * scale;
-    vec2 id = floor(sp);
-    vec2 gv = fract(sp) - 0.5;
-
-    float prob = clamp(baseProb * uStarDensity, 0.0, 0.94);
-    vec3 acc = vec3(0.0);
-
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            vec2 offsCell = vec2(float(x), float(y));
-            vec2 cid = id + offsCell;
-            float existHash = hash12(cid + vec2(41.7, 17.3));
-            float exist = smoothstep(1.0 - prob, 1.0 - prob + 0.06, existHash);
-            if (exist <= 0.001) {
-                continue;
-            }
-
-            vec2 rnd = hash22(cid + vec2(5.1, 9.8));
-            float lumHash = hash12(cid + vec2(83.2, 11.4));
-            float colorHash = hash12(cid + vec2(27.9, 64.1));
-
-            vec2 offset = offsCell + (rnd - 0.5) * 0.70 - gv;
-            float distCell = length(offset);
-            float boundFade = smoothstep(1.05, 0.65, distCell);
-            if (boundFade <= 0.001) {
-                continue;
-            }
-
-            float dUV = distCell / scale;
-            float mag = mix(0.24, 1.35, pow(lumHash, 2.8));
-            float coreR = corePx * px * mix(0.65, 1.05, lumHash);
-            float haloFactor = smoothstep(0.82, 1.0, lumHash);
-            float haloR = px * mix(2.2, 6.2, lumHash);
-
-            float twinkle = 0.84 + 0.16 * sin(time * (1.1 + rnd.x * 2.4) + rnd.y * 2.0 * PI);
-            float core = exp(-(dUV * dUV) / max(coreR * coreR, 1e-10));
-            float halo = 0.28 * haloFactor * exp(-dUV / max(haloR, 1e-6));
-
-            float spikes = 0.0;
-            if (spikeStrength > 0.001 && lumHash > 0.84) {
-                vec2 pUV = abs(offset) / scale;
-                float spikeAmp = smoothstep(0.84, 0.99, lumHash) * spikeStrength;
-                float sx = exp(-pUV.x / max(0.75 * px, 1e-6)) * exp(-pUV.y / max(18.0 * px, 1e-5));
-                float sy = exp(-pUV.y / max(0.75 * px, 1e-6)) * exp(-pUV.x / max(18.0 * px, 1e-5));
-                spikes = spikeAmp * (sx + sy) * 0.65;
-            }
-
-            vec3 scol = starColorFromHash(colorHash, accentCol, secondaryCol);
-            acc += scol * (core * 1.15 + halo + spikes) * mag * twinkle * exist * boundFade;
-        }
-    }
-    return acc;
-}
-
-// Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
-vec3 aces(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+vec3 encodeHdr(vec3 c) {
+    c = max(c, vec3(0.0));
+    return sqrt(c / (1.0 + c));
 }
 
 void main() {
@@ -159,7 +88,6 @@ void main() {
     vec2 screenUv = (qt_TexCoord0 - 0.5) * aspect;
     vec2 offsetClamped = clamp(uOffset, vec2(-1.5), vec2(1.5));
     vec2 uv = ((qt_TexCoord0 - 0.5) - vec2(offsetClamped.x, -offsetClamped.y) * 0.5) * aspect;
-    float px = 1.0 / max(min(res.x, res.y), 720.0);
 
     float t = uTime * 0.042;
     float bal = clamp(uColorBalance, -1.0, 1.0);
@@ -182,13 +110,13 @@ void main() {
 
     // Double domain-warped volumetric nebula clouds
     vec2 p = np * 2.15 + vec2(t * 0.18, -t * 0.08);
-    vec2 q = vec2(
-        fbm(p + vec2(0.0, 0.0) + vec2(t * 0.22, -t * 0.15)),
-        fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.16, t * 0.20))
+    vec2 q = fbm2(
+        p + vec2(t * 0.22, -t * 0.15),
+        p + vec2(5.2, 1.3) + vec2(-t * 0.16, t * 0.20)
     );
-    vec2 r = vec2(
-        fbm(p + 2.05 * q + vec2(1.7, 9.2) + vec2(t * 0.18, t * 0.10)),
-        fbm(p + 2.05 * q + vec2(8.3, 2.8) + vec2(-t * 0.12, -t * 0.19))
+    vec2 r = fbm2(
+        p + 2.05 * q + vec2(1.7, 9.2) + vec2(t * 0.18, t * 0.10),
+        p + 2.05 * q + vec2(8.3, 2.8) + vec2(-t * 0.12, -t * 0.19)
     );
 
     float cloudBase = fbm(p + 1.85 * r);
@@ -229,29 +157,5 @@ void main() {
     // Subtle soft ambient nebula core bloom
     col += mix(deepSapphire, electricCyan, 0.35) * broadAura * 0.085;
 
-    // Multi-layer crisp parallax starfield
-    vec2 drift1 = vec2(t * 0.014, t * 0.005);
-    vec2 drift2 = vec2(t * 0.024, t * 0.008);
-    vec2 drift3 = vec2(t * 0.036, t * 0.012);
-
-    vec3 stars = vec3(0.0);
-    stars += starLayer(uv + drift1, 44.0, 0.25, 0.82, px, 0.0, uTime, accentCol, secondaryCol) * 0.55;
-    stars += starLayer(uv + drift2 + vec2(3.7, 1.9), 23.0, 0.18, 1.02, px, 0.0, uTime, accentCol, secondaryCol) * 0.85;
-    stars += starLayer(uv + drift3 + vec2(8.1, 4.3), 10.5, 0.13, 1.25, px, 0.65, uTime, accentCol, secondaryCol) * 1.15;
-
-    // Slight dust extinction on far background stars inside dense dark dust lanes
-    col += stars * (1.0 - 0.40 * dustMask);
-
-    // Gentle edge vignette to keep desktop framing deep and calm
-    float vig = 1.0 - 0.26 * dot(screenUv * vec2(0.82, 1.0), screenUv * vec2(0.82, 1.0));
-    col *= clamp(vig, 0.68, 1.0);
-
-    col *= clamp(uBrightness, 0.35, 1.85);
-    col = aces(col);
-
-    // Sub-LSB triangular dithering to eliminate dark gradient banding
-    float dither = (hash12(gl_FragCoord.xy) + hash12(gl_FragCoord.xy + vec2(17.13, 31.71)) - 1.0) * (0.75 / 255.0);
-    col = clamp(col + dither, 0.0, 1.0);
-
-    fragColor = vec4(col, 1.0) * qt_Opacity;
+    fragColor = vec4(encodeHdr(col), 1.0 - 0.40 * dustMask);
 }

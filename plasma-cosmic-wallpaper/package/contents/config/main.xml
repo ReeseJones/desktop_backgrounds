@@ -10,6 +10,14 @@
       <label>Cosmic shader preset (-1: Auto-Cycle All Scenes, 0: Cosmic Plasma Nebula, 1: Event Horizon Vortex, 2: Deep-Space Plasma Aurora)</label>
       <default>-1</default>
     </entry>
+    <entry name="RenderMode" type="Int">
+      <label>Render mode (0: Static Baked 4K with zero idle GPU, 1: Live Motion Optimized Hybrid)</label>
+      <default>1</default>
+    </entry>
+    <entry name="CloudScalePercent" type="Int">
+      <label>Cloud detail scale percentage in Live Motion mode (25, 33, 50, or 100)</label>
+      <default>33</default>
+    </entry>
     <entry name="CycleHoldSeconds" type="Int">
       <label>Seconds to hold each shader before transitioning in Auto-Cycle mode</label>
       <default>360</default>
@@ -63,8 +71,8 @@
       <default>false</default>
     </entry>
     <entry name="FpsLimit" type="Int">
-      <label>Frame rate cap (30, 60, or 0 for VSync)</label>
-      <default>60</default>
+      <label>Frame rate cap (15, 24, 30, 60, or 0 for VSync)</label>
+      <default>30</default>
     </entry>
     <entry name="PauseWhenMaximized" type="Bool">
       <label>Pause wallpaper animation when a window on this screen is maximized or fullscreen</label>

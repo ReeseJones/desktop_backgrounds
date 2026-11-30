@@ -23,6 +23,8 @@ OFFSET_X=""
 OFFSET_Y=""
 ROTATE_COLORS=0
 COLOR_TIME=""
+RENDER_MODE=""
+CLOUD_SCALE=""
 OUT_FILE=""
 OUT_DIR=""
 COMPAT_MODE=0
@@ -61,6 +63,8 @@ Debug Options (with --preset):
   --offset-y <num>           Override vertical uOffset (-1.5 .. 1.5, 1.0 = top edge)
   --rotate-colors            Enable continuous hue rotation (with --preset)
   --color-time <sec>         Color rotation clock time in seconds (default: 0.0)
+  --render-mode <mode>       Render mode: live|1 (default) or static|0
+  --cloud-scale <num>        Live Motion cloud scale: 0.25 .. 1.0 (default: 0.33)
   --out <file.png>           Exact output path (single render only)
   --out-dir <dir>            Output directory override
   -h, --help                 Show this help message
@@ -185,6 +189,16 @@ while [[ $# -gt 0 ]]; do
             COLOR_TIME="$2"
             shift 2
             ;;
+        --render-mode)
+            require_arg "$@"
+            RENDER_MODE="$2"
+            shift 2
+            ;;
+        --cloud-scale)
+            require_arg "$@"
+            CLOUD_SCALE="$2"
+            shift 2
+            ;;
         --out)
             require_arg "$@"
             OUT_FILE="$2"
@@ -289,6 +303,11 @@ if [[ -n "$PRESET" && ! "$PRESET" =~ ^(auto|-1|0|1|2)$ ]]; then
     exit 1
 fi
 
+if [[ -n "$RENDER_MODE" && ! "$RENDER_MODE" =~ ^(live|static|0|1)$ ]]; then
+    echo "Error: --render-mode must be live, static, 0, or 1 (got '$RENDER_MODE')." >&2
+    exit 1
+fi
+
 if [[ "$PRODUCT_MODE" -eq 1 ]]; then
     SUITE="product"
     if [[ -z "$OUT_DIR" ]]; then
@@ -340,6 +359,8 @@ if [[ -z "$QML_BIN" ]]; then
 fi
 
 QML_ARGS=(--out-dir "$OUT_DIR" --width "$REQ_WIDTH" --height "$REQ_HEIGHT")
+[[ -n "$RENDER_MODE" ]] && QML_ARGS+=(--render-mode "$RENDER_MODE")
+[[ -n "$CLOUD_SCALE" ]] && QML_ARGS+=(--cloud-scale "$CLOUD_SCALE")
 if [[ -n "$PRESET" ]]; then
     QML_ARGS+=(--preset "$PRESET")
     [[ -n "$TIME_VAL" ]] && QML_ARGS+=(--time "$TIME_VAL")

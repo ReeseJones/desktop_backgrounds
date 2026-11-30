@@ -124,6 +124,9 @@ required_entries=(
     "contents/shaders/cosmic_nebula.frag.qsb"
     "contents/shaders/event_horizon.frag.qsb"
     "contents/shaders/deep_aurora.frag.qsb"
+    "contents/shaders/noise_lut.frag.qsb"
+    "contents/shaders/stars_bake.frag.qsb"
+    "contents/shaders/composite.frag.qsb"
 )
 for req in "${required_entries[@]}"; do
     if ! printf '%s\n' "$ARCHIVE_LIST" | grep -Fx "$req" >/dev/null; then

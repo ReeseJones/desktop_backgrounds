@@ -59,6 +59,17 @@ Window {
         return Math.max(-1, Math.min(2, n));
     }
 
+    function parseRenderModeValue(raw) {
+        const norm = String(raw).toLowerCase();
+        if (norm === "static" || norm === "0") {
+            return 0;
+        }
+        if (norm === "live" || norm === "1") {
+            return 1;
+        }
+        return 1;
+    }
+
     readonly property int renderWidth: Math.max(64, win.cliInt("--width", 1280))
     readonly property int renderHeight: Math.max(64, win.cliInt("--height", 720))
 
@@ -70,6 +81,8 @@ Window {
 
     readonly property string outDir: win.cliArg("--out-dir", ".")
     readonly property string paletteMode: win.cliArg("--palette", "default")
+    readonly property int renderModeValue: win.parseRenderModeValue(win.cliArg("--render-mode", "live"))
+    readonly property real cloudScaleValue: Math.max(0.25, Math.min(1.0, win.cliReal("--cloud-scale", 0.33)))
     readonly property bool hasPresetFlag: win.hasCliArg("--preset")
     readonly property int customPreset: win.parsePresetValue(win.cliArg("--preset", "-1"))
     readonly property real customCycleTime: win.cliReal("--cycle-time", 0.0)
@@ -189,6 +202,8 @@ Window {
     CosmicShaderView {
         id: shaderView
         anchors.fill: parent
+        renderMode: win.renderModeValue
+        cloudScale: win.cloudScaleValue
         preset: win.jobs[win.currentStep].preset
         initialTime: win.jobs[win.currentStep].time
         initialCycleTime: win.jobs[win.currentStep].cycleTime
@@ -206,13 +221,13 @@ Window {
         colorBalance: win.balanceValue
         offsetX: win.offsetXValue
         offsetY: win.offsetYValue
-        fpsLimit: 60
+        fpsLimit: 30
         paused: true
     }
 
     Timer {
         id: captureTimer
-        interval: 250
+        interval: 350
         repeat: false
         onTriggered: {
             const job = win.jobs[win.currentStep];

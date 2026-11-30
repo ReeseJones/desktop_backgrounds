@@ -19,6 +19,10 @@ Kirigami.FormLayout {
 
     property int cfg_Preset: -1
     property int cfg_PresetDefault: -1
+    property int cfg_RenderMode: 1
+    property int cfg_RenderModeDefault: 1
+    property int cfg_CloudScalePercent: 33
+    property int cfg_CloudScalePercentDefault: 33
     property int cfg_CycleHoldSeconds: 360
     property int cfg_CycleHoldSecondsDefault: 360
     property int cfg_CycleBlendSeconds: 3
@@ -45,13 +49,25 @@ Kirigami.FormLayout {
     property color cfg_ColorAccentDefault: "#0ee8ff"
     property bool cfg_RotateColors: false
     property bool cfg_RotateColorsDefault: false
-    property int cfg_FpsLimit: 60
-    property int cfg_FpsLimitDefault: 60
+    property int cfg_FpsLimit: 30
+    property int cfg_FpsLimitDefault: 30
     property bool cfg_PauseWhenMaximized: true
     property bool cfg_PauseWhenMaximizedDefault: true
 
+    readonly property var renderModeModel: [
+        { label: qsTr("Live"), value: 1 },
+        { label: qsTr("Static"), value: 0 }
+    ]
+
+    readonly property var cloudScaleModel: [
+        { label: qsTr("25% (Ultra Low GPU · 16× fewer pixels)"), value: 25 },
+        { label: qsTr("33% (Balanced · 9× fewer pixels)"), value: 33 },
+        { label: qsTr("50% (High Detail · 4× fewer pixels)"), value: 50 },
+        { label: qsTr("100% (Native Full Res)"), value: 100 }
+    ]
+
     readonly property var presetModel: [
-        { label: qsTr("Auto-Cycle (All Scenes)"), value: -1 },
+        { label: qsTr("All"), value: -1 },
         { label: qsTr("Cosmic Plasma Nebula"), value: 0 },
         { label: qsTr("Event Horizon Vortex"), value: 1 },
         { label: qsTr("Deep-Space Plasma Aurora"), value: 2 }
@@ -109,10 +125,32 @@ Kirigami.FormLayout {
     ]
 
     readonly property var fpsModel: [
-        { label: qsTr("30 FPS (Low GPU)"), value: 30 },
+        { label: qsTr("15 FPS (Ultra Low GPU)"), value: 15 },
+        { label: qsTr("24 FPS (Cinematic)"), value: 24 },
+        { label: qsTr("30 FPS (Balanced)"), value: 30 },
         { label: qsTr("60 FPS (Smooth)"), value: 60 },
         { label: qsTr("VSync (Display Refresh)"), value: 0 }
     ]
+
+    function syncRenderModeCombo() {
+        for (let i = 0; i < renderModeModel.length; ++i) {
+            if (renderModeModel[i].value === cfg_RenderMode) {
+                renderModeCombo.currentIndex = i;
+                return;
+            }
+        }
+        renderModeCombo.currentIndex = 0;
+    }
+
+    function syncCloudScaleCombo() {
+        for (let i = 0; i < cloudScaleModel.length; ++i) {
+            if (cloudScaleModel[i].value === cfg_CloudScalePercent) {
+                cloudScaleCombo.currentIndex = i;
+                return;
+            }
+        }
+        cloudScaleCombo.currentIndex = 1;
+    }
 
     function syncPresetCombo() {
         for (let i = 0; i < presetModel.length; ++i) {
@@ -163,7 +201,7 @@ Kirigami.FormLayout {
                 return;
             }
         }
-        fpsCombo.currentIndex = 1;
+        fpsCombo.currentIndex = 2;
     }
 
     function formatColorBalance(val) {
@@ -205,6 +243,8 @@ Kirigami.FormLayout {
     }
 
     onCfg_PresetChanged: syncPresetCombo()
+    onCfg_RenderModeChanged: syncRenderModeCombo()
+    onCfg_CloudScalePercentChanged: syncCloudScaleCombo()
     onCfg_FpsLimitChanged: syncFpsCombo()
     onCfg_ColorBackgroundChanged: {
         syncColorButtons();
@@ -240,6 +280,8 @@ Kirigami.FormLayout {
                 id: previewShaderView
                 anchors.fill: parent
                 anchors.margins: 1
+                renderMode: root.cfg_RenderMode
+                cloudScale: root.cfg_CloudScalePercent / 100.0
                 preset: root.cfg_Preset
                 speed: root.cfg_SpeedPercent / 100.0
                 starDensity: root.cfg_StarDensityPercent / 100.0
@@ -252,10 +294,12 @@ Kirigami.FormLayout {
                 colorSecondary: root.cfg_ColorSecondary
                 colorAccent: root.cfg_ColorAccent
                 rotateColors: root.cfg_RotateColors
-                colorCyclePeriodSeconds: root.cfg_RotateColors ? 36.0 : 0.0
-                cycleHoldSeconds: root.cfg_Preset < 0 ? Math.min(root.cfg_CycleHoldSeconds, 5) : root.cfg_CycleHoldSeconds
+                colorCyclePeriodSeconds: (root.cfg_RenderMode !== 0 && root.cfg_RotateColors) ? 36.0 : 0.0
+                cycleHoldSeconds: (root.cfg_Preset < 0 || (root.cfg_RenderMode === 0 && root.cfg_RotateColors))
+                                  ? Math.min(root.cfg_CycleHoldSeconds, 4)
+                                  : root.cfg_CycleHoldSeconds
                 cycleBlendSeconds: root.cfg_CycleBlendSeconds
-                fpsLimit: 30
+                fpsLimit: root.cfg_FpsLimit > 0 ? Math.min(root.cfg_FpsLimit, 20) : 20
                 initialTime: 12.0
                 paused: !visible
             }
@@ -380,12 +424,13 @@ Kirigami.FormLayout {
         }
 
         QQC2.Label {
-            visible: root.cfg_Preset < 0
+            visible: root.cfg_Preset < 0 || (root.cfg_RenderMode === 0 && root.cfg_RotateColors)
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             font: Kirigami.Theme.smallFont
             opacity: 0.72
-            text: qsTr("Live preview holds 5 s so you can preview transitions (desktop uses %1).")
+            text: qsTr("Live preview holds %1 s so you can preview transitions (desktop uses %2).")
+                  .arg(Math.min(root.cfg_CycleHoldSeconds, 4))
                   .arg(root.formatDuration(root.cfg_CycleHoldSeconds))
         }
 
@@ -395,14 +440,17 @@ Kirigami.FormLayout {
             wrapMode: Text.WordWrap
             font: Kirigami.Theme.smallFont
             opacity: 0.72
-            text: qsTr("Live preview rotates colors quickly (desktop shifts smoothly by ~1 major color every %1, desynced from scene cycling).")
-                  .arg(root.formatDuration(root.desktopMajorColorStepSeconds()))
+            text: root.cfg_RenderMode === 0
+                  ? qsTr("Static mode steps palette colors by ~53° and crossfades every %1 (0% GPU during holds).")
+                    .arg(root.formatDuration(root.cfg_CycleHoldSeconds))
+                  : qsTr("Live preview rotates colors quickly (desktop shifts smoothly by ~1 major color every %1, desynced from scene cycling).")
+                    .arg(root.formatDuration(root.desktopMajorColorStepSeconds()))
         }
     }
 
     QQC2.ComboBox {
         id: presetCombo
-        Kirigami.FormData.label: qsTr("Preset:")
+        Kirigami.FormData.label: qsTr("Scene:")
         Layout.fillWidth: true
         model: root.presetModel
         textRole: "label"
@@ -412,11 +460,51 @@ Kirigami.FormLayout {
         }
     }
 
+    ColumnLayout {
+        Kirigami.FormData.label: qsTr("Render Mode:")
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing / 2
+
+        QQC2.ComboBox {
+            id: renderModeCombo
+            Layout.fillWidth: true
+            model: root.renderModeModel
+            textRole: "label"
+            Component.onCompleted: root.syncRenderModeCombo()
+            onActivated: (index) => {
+                root.cfg_RenderMode = root.renderModeModel[index].value;
+            }
+        }
+
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font: Kirigami.Theme.smallFont
+            opacity: 0.72
+            text: root.cfg_RenderMode === 0
+                  ? qsTr("Bakes crisp native-resolution textures on demand and crossfades at transitions (~0% idle GPU).")
+                  : qsTr("Renders dynamic clouds with hardware noise LUT at reduced scale plus crisp native-resolution stars.")
+        }
+    }
+
+    QQC2.ComboBox {
+        id: cloudScaleCombo
+        Kirigami.FormData.label: qsTr("Cloud Quality:")
+        Layout.fillWidth: true
+        visible: root.cfg_RenderMode !== 0
+        model: root.cloudScaleModel
+        textRole: "label"
+        Component.onCompleted: root.syncCloudScaleCombo()
+        onActivated: (index) => {
+            root.cfg_CloudScalePercent = root.cloudScaleModel[index].value;
+        }
+    }
+
     RowLayout {
         Kirigami.FormData.label: qsTr("Hold Duration:")
         Layout.fillWidth: true
         spacing: Kirigami.Units.smallSpacing
-        enabled: root.cfg_Preset < 0
+        enabled: root.cfg_Preset < 0 || (root.cfg_RenderMode === 0 && root.cfg_RotateColors)
 
         QQC2.SpinBox {
             id: holdSpinBox
@@ -433,7 +521,9 @@ Kirigami.FormLayout {
         QQC2.Label {
             Layout.fillWidth: true
             opacity: 0.78
-            text: qsTr("sec (%1 per scene)").arg(root.formatDuration(root.cfg_CycleHoldSeconds))
+            text: (root.cfg_Preset < 0)
+                  ? qsTr("sec (%1 per scene)").arg(root.formatDuration(root.cfg_CycleHoldSeconds))
+                  : qsTr("sec (%1 per color step)").arg(root.formatDuration(root.cfg_CycleHoldSeconds))
         }
     }
 
@@ -575,13 +665,33 @@ Kirigami.FormLayout {
         }
     }
 
-    QQC2.CheckBox {
-        id: rotateColorsCheck
+    ColumnLayout {
         Kirigami.FormData.label: qsTr("Color Rotation:")
-        text: qsTr("Rotate colors slowly over time")
-        checked: root.cfg_RotateColors
-        onToggled: {
-            root.cfg_RotateColors = checked;
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing / 2
+
+        QQC2.CheckBox {
+            id: rotateColorsCheck
+            text: root.cfg_RenderMode === 0
+                  ? qsTr("Step palette colors on each hold transition")
+                  : qsTr("Rotate colors slowly over time")
+            checked: root.cfg_RotateColors
+            onToggled: {
+                root.cfg_RotateColors = checked;
+            }
+        }
+
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font: Kirigami.Theme.smallFont
+            opacity: 0.72
+            visible: root.cfg_RotateColors
+            text: root.cfg_RenderMode === 0
+                  ? qsTr("Shifts hue by ~53° and smoothly crossfades every %1 (including on fixed scenes).")
+                    .arg(root.formatDuration(root.cfg_CycleHoldSeconds))
+                  : qsTr("Continuously drifts hue across all palette colors (~1 major color every %1).")
+                    .arg(root.formatDuration(root.desktopMajorColorStepSeconds()))
         }
     }
 
@@ -802,6 +912,7 @@ Kirigami.FormLayout {
         id: fpsCombo
         Kirigami.FormData.label: qsTr("Frame Rate:")
         Layout.fillWidth: true
+        visible: root.cfg_RenderMode !== 0
         model: root.fpsModel
         textRole: "label"
         Component.onCompleted: root.syncFpsCombo()
@@ -813,6 +924,7 @@ Kirigami.FormLayout {
     QQC2.CheckBox {
         id: pauseMaxCheck
         Kirigami.FormData.label: qsTr("Power Saving:")
+        visible: root.cfg_RenderMode !== 0
         text: qsTr("Pause animation when a window is maximized or fullscreen")
         checked: root.cfg_PauseWhenMaximized
         onToggled: {
@@ -826,6 +938,8 @@ Kirigami.FormLayout {
         icon.name: "edit-reset"
         onClicked: {
             root.cfg_Preset = root.cfg_PresetDefault;
+            root.cfg_RenderMode = root.cfg_RenderModeDefault;
+            root.cfg_CloudScalePercent = root.cfg_CloudScalePercentDefault;
             root.cfg_CycleHoldSeconds = root.cfg_CycleHoldSecondsDefault;
             root.cfg_CycleBlendSeconds = root.cfg_CycleBlendSecondsDefault;
             root.cfg_SpeedPercent = root.cfg_SpeedPercentDefault;

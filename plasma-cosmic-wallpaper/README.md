@@ -11,23 +11,29 @@ A native GPU-accelerated KDE Plasma 6 live wallpaper plugin featuring three proc
 
 ## Settings (KDE Wallpaper Config)
 
-- **Preset** selector with live 16:9 preview (*Auto-Cycle* or any individual shader)
-- **Hold Duration** (`5–3600 s`, `360 s` default) and **Transition Blend** (`0–30 s`, `3 s` default) — unscaled wall-clock cycle timing independent of animation speed
+- **Scene** selector with live 16:9 preview (*All* or any individual scene)
+- **Render Mode**:
+  - **Live** *(default)* — Renders fluid nebula/aurora/accretion clouds at reduced scale (`33%` default) using a hardware-interpolated `256×256` noise LUT, while baking pinpoint stars at native display resolution (`4K`+) and compositing the photon ring and tone-mapping at full resolution.
+  - **Static** — Bakes crisp native-resolution textures on demand (`0%` idle GPU between transitions) and smoothly crossfades at scene or color steps.
+- **Cloud Quality** *(Live mode)* (`25%`, `33%`, `50%`, `100%`) — Controls cloud pass resolution relative to native display resolution while preserving native-resolution stars and Event Horizon photon ring sharpness.
+- **Hold Duration** (`5–3600 s`, `360 s` default) and **Transition Blend** (`0–30 s`, `3 s` default) — unscaled wall-clock cycle timing independent of animation speed (controls both scene hold and Static color step timing).
 - **Color Palette** quick presets (*Cosmic Deep Blue*, *Ultraviolet Nebula*, *Emerald Abyss*, *Crimson Event*, *Arctic Aurora*, *Custom*)
 - **Base Colors** (shared `uColorBg`, `uColorPrimary`, `uColorSecondary`, `uColorAccent` uniforms across all three shaders, configurable via KDE color pickers):
   - **Space Void** (`#06091c` default)
   - **Primary Glow** (`#1038b8` default)
   - **Secondary Glow** (`#8c24e0` default)
   - **Plasma Highlight** (`#0ee8ff` default)
-- **Color Rotation** (*Rotate colors slowly over time* — continuous hue shift across all four palette colors, desynced from scene cycling and working with both premade and custom palettes)
+- **Color Rotation** — Adapts automatically to the active Render Mode:
+  - In **Live** mode, smoothly drifts palette hues over time, desynced from scene cycling.
+  - In **Static** mode, steps hue by `~53°` and crossfades every **Hold Duration** (both on *All* scene transitions and in-place on fixed scenes) with zero idle GPU cost between holds.
 - **Animation Speed** (`0%–200%`)
 - **Star Density** (`20%–200%`)
 - **Brightness** (`50%–150%`)
 - **Palette Balance** (`Primary / Highlight` ↔ `Balanced` ↔ `Secondary`)
 - **Center Offset** (`-150%` to `+150%` X/Y sliders, or click-and-drag directly on the live preview to reposition the scene center)
-- **Frame Rate** (`30 FPS`, `60 FPS`, or `VSync`)
-- **Pause when maximized/fullscreen** (automatically pauses GPU work when a window covers the screen)
-- **Right-click Desktop Actions**: *Next Cosmic Preset* and *Pause/Resume Cosmic Animation*
+- **Frame Rate** *(Live mode)* (`15 FPS`, `24 FPS`, `30 FPS` default, `60 FPS`, or `VSync`)
+- **Pause when maximized/fullscreen** *(Live mode)* (automatically pauses GPU work when a window covers the screen)
+- **Right-click Desktop Actions**: *Next Cosmic Scene* and *Pause/Resume Cosmic Animation/Cycling*
 
 ## Install
 
