@@ -125,11 +125,12 @@ Kirigami.FormLayout {
     ]
 
     readonly property var fpsModel: [
+        { label: qsTr("Auto (Scene-Adaptive · 15–20 FPS)"), value: -1 },
         { label: qsTr("15 FPS (Ultra Low GPU)"), value: 15 },
+        { label: qsTr("20 FPS (Low GPU · 60 Hz Synced)"), value: 20 },
         { label: qsTr("24 FPS (Cinematic)"), value: 24 },
         { label: qsTr("30 FPS (Balanced)"), value: 30 },
-        { label: qsTr("60 FPS (Smooth)"), value: 60 },
-        { label: qsTr("VSync (Display Refresh)"), value: 0 }
+        { label: qsTr("60 FPS (Smooth · Max Cap)"), value: 60 }
     ]
 
     function syncRenderModeCombo() {
@@ -195,13 +196,14 @@ Kirigami.FormLayout {
     }
 
     function syncFpsCombo() {
+        const target = (cfg_FpsLimit === 0 || cfg_FpsLimit > 60) ? 60 : cfg_FpsLimit;
         for (let i = 0; i < fpsModel.length; ++i) {
-            if (fpsModel[i].value === cfg_FpsLimit) {
+            if (fpsModel[i].value === target) {
                 fpsCombo.currentIndex = i;
                 return;
             }
         }
-        fpsCombo.currentIndex = 2;
+        fpsCombo.currentIndex = 4;
     }
 
     function formatColorBalance(val) {
@@ -300,6 +302,7 @@ Kirigami.FormLayout {
                                   : root.cfg_CycleHoldSeconds
                 cycleBlendSeconds: root.cfg_CycleBlendSeconds
                 fpsLimit: root.cfg_FpsLimit > 0 ? Math.min(root.cfg_FpsLimit, 20) : 20
+                sharedClock: false
                 initialTime: 12.0
                 paused: !visible
             }

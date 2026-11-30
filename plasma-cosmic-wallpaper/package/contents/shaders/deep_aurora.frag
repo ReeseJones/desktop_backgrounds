@@ -34,28 +34,66 @@ vec4 vnoise4(vec2 p) {
     return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 2; ++i) {
+        v += amp * vnoise4(p).g;
+        p = m * p + vec2(9.2, 23.7);
+        amp *= 0.5;
+    }
+    return v / 0.75;
+}
+
 float fbm3(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
     for (int i = 0; i < 3; ++i) {
-        v += amp * vnoise4(p).g;
+        v += amp * vnoise4(p).r;
         p = m * p + vec2(9.2, 23.7);
         amp *= 0.5;
     }
     return v / 0.875;
 }
 
-float fbm4(vec2 p) {
-    float v = 0.0;
+// Pack coarse spine warp (R), 2x higher-frequency fine fold (G), and longitudinal flow (B)
+vec3 fbm3_spine(vec2 p) {
+    float fold = 0.0;
+    float fine = 0.0;
+    float flow = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 4; ++i) {
-        v += amp * vnoise4(p).r;
+    for (int i = 0; i < 3; ++i) {
+        vec4 n = vnoise4(p);
+        fold += amp * n.r;
+        flow += amp * n.b;
+        if (i >= 1) {
+            fine += (amp * 2.0) * n.g;
+        }
         p = m * p + vec2(9.2, 23.7);
         amp *= 0.5;
     }
-    return v / 0.9375;
+    return vec3(fold / 0.875, fine / 0.75, flow / 0.875);
+}
+
+// Pack 4-octave coarse rays (R) and 3-octave 2.02x fine rays (A) in one loop
+vec2 fbm4_rays(vec2 p) {
+    float coarse = 0.0;
+    float fine = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 4; ++i) {
+        vec4 n = vnoise4(p);
+        coarse += amp * n.r;
+        if (i >= 1) {
+            fine += (amp * 2.0) * n.a;
+        }
+        p = m * p + vec2(9.2, 23.7);
+        amp *= 0.5;
+    }
+    return vec2(coarse / 0.9375, fine / 0.875);
 }
 
 // Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
@@ -92,9 +130,10 @@ vec3 auroraCurtain(
         return vec3(0.0);
     }
 
-    // Smooth, sweeping organic fold warping along the curtain spine (3-octave float32 FBM)
-    float foldWarp = (fbm3(vec2(p.x * 0.95 + time * 0.05 + phase, phase * 2.3)) - 0.5) * 0.14;
-    float fineFold = (fbm3(vec2(p.x * 1.9 - time * 0.07 + phase * 1.4, phase * 5.7)) - 0.5) * 0.022;
+    // Smooth, sweeping organic fold + fine ripple + longitudinal flow packed in one 3-tap FBM
+    vec3 spineNoise = fbm3_spine(vec2(p.x * 0.95 + time * 0.05 + phase, phase * 2.3));
+    float foldWarp = (spineNoise.x - 0.5) * 0.14;
+    float fineFold = (spineNoise.y - 0.5) * 0.022;
 
     float wave = amp1 * sin(p.x * freq1 + time * speed1 + phase)
                + (amp1 * 0.42) * cos(p.x * (freq1 * 1.8) - time * (speed1 * 0.7) + phase * 1.5)
@@ -119,13 +158,12 @@ vec3 auroraCurtain(
 
     // Silky fine magnetic plasma striations curving slightly upward with the folds
     float rayCoordX = p.x + foldWarp * 1.6 - upDist * 0.12;
-    float raysCoarse = fbm4(vec2(rayCoordX * 14.0 + time * 0.16 + phase, upDist * 0.75 - time * 0.22));
-    float raysFine = fbm3(vec2(rayCoordX * 34.0 - time * 0.11 + phase * 2.7, upDist * 1.35 - time * 0.34));
-    float rayPattern = smoothstep(0.24, 0.80, raysCoarse * 0.55 + raysFine * 0.45);
+    vec2 rays = fbm4_rays(vec2(rayCoordX * 14.0 + time * 0.16 + phase, upDist * 0.75 - time * 0.22));
+    float rayPattern = smoothstep(0.24, 0.80, rays.x * 0.55 + rays.y * 0.45);
     float curtainDensity = mix(0.28, 1.35, rayPattern) * above * heightFade;
 
     // Natural brightening/fading waves along the length of the ribbon
-    float flowWave = smoothstep(0.18, 0.84, fbm3(vec2(p.x * 1.9 + time * 0.09 + phase * 3.1, phase)));
+    float flowWave = smoothstep(0.18, 0.84, spineNoise.z);
     float longitudinal = mix(0.22, 1.0, flowWave) * smoothstep(1.32, 0.52, abs(p.x));
 
     float hRatio = clamp(max(upDist, 0.0) / max(curtainHeight * 1.65, 0.05), 0.0, 1.0);
@@ -162,7 +200,7 @@ void main() {
     vec2 dustRot = rot2(-0.34) * uv;
     if (abs(dustRot.y) < 0.92) {
         vec2 dustP = dustRot * 1.9 + vec2(t * 0.010, -t * 0.006);
-        float mist = fbm4(dustP + 0.75 * fbm3(dustP * 1.7));
+        float mist = fbm3(dustP + 0.75 * fbm2(dustP * 1.7));
         float mistBand = exp(-pow(dustRot.y * 2.3, 2.0));
         vec3 mistCol = mix(primaryCol * 0.50, secondaryCol * 0.46, clamp(0.45 + bal * 0.45, 0.0, 1.0));
         col += mistCol * smoothstep(0.34, 0.84, mist) * mistBand * 0.28;

@@ -10,8 +10,10 @@ Optimization ideas, empirical findings, and architectural roadmap for reducing G
 
 | Build | P-State | Core Clock | Mem Clock | Board Power | Reported GPU % | Visual Quality |
 | --- | --- | --- | --- | --- | --- | --- |
+| **Static Mode (`RenderMode = 0`)** | `P8` | `210 MHz` | `405 MHz` | `~36.2 W` (`36.04–37.34 W`) | `0–1 %` | Crisp native 4K |
 | **Baseline (`62820d7`)** | `P5` | `675–690 MHz` | `810 MHz` | `~45.8 W` (`45.59–46.06 W`) | `34–42 %` | Smooth / banding-free |
 | **8-bit FBM LUT Experiment** | `P5` | `525–555 MHz` | `810 MHz` | `~43.9 W` (`43.74–44.01 W`) | `33–44 %` | Visible 4K banding (reverted) |
+| **Stage B (`f4c3f02`, Phase 2C-2)** | `P5` | `495–510 MHz` | `810 MHz` | `~44.1 W` (`43.91–44.39 W`) | `32–41 %` | Smooth / banding-free |
 
 ### Critical Findings From That Comparison
 
@@ -120,4 +122,4 @@ Games (*Skyrim*, *The Long Dark*, *Flight Simulator*) render auroras as **ribbon
 2. **`perf/star-tile-l2` (Option C1):** Replace `41.5 MB` native star FBOs with a `512×512` L2-resident repeating star tile.
 3. **`perf/phase1.5-tweaks`:** Lower the `540 px` 1080p cloud floor, add single-pass transition composite, and add cross-monitor fullscreen pause.
 4. **`perf/aurora-ribbon-mesh` (Phase 2A):** Convert Deep-Space Plasma Aurora to 4 `GridMesh` + `.vert.qsb` ribbons at native 4K.
-5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`) for Event Horizon + lowering the 1080p `540 px` cloud height floor.
+5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`, `rScreen < 0.25`) + opaque single-pass `cloud_blit.frag` + 4-channel `vnoise4` FBM packing + shared 60 Hz multi-monitor `SharedClock.js` coordinator (with Auto Scene-Adaptive `15–20 FPS` and `60 FPS` hard cap) + lowering the 1080p `540 px` cloud height floor.

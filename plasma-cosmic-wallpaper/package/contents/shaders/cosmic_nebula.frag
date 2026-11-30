@@ -35,18 +35,6 @@ vec4 vnoise4(vec2 p) {
     return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
-float fbm3(vec2 p) {
-    float v = 0.0;
-    float amp = 0.5;
-    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
-    for (int i = 0; i < 3; ++i) {
-        v += amp * vnoise4(p).r;
-        p = m * p + vec2(13.7, 29.3);
-        amp *= 0.5;
-    }
-    return v / 0.875;
-}
-
 float fbm4(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
@@ -59,19 +47,48 @@ float fbm4(vec2 p) {
     return v / 0.9375;
 }
 
-// Evaluate two offset 3-octave warp fields using R and G channels
-vec2 fbm3_2(vec2 p1, vec2 p2) {
+// Evaluate two independent 3-octave warp fields in parallel using RG channels
+vec2 fbm3_rg(vec2 p) {
     vec2 v = vec2(0.0);
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
     for (int i = 0; i < 3; ++i) {
-        v.x += amp * vnoise4(p1).r;
-        v.y += amp * vnoise4(p2).g;
-        p1 = m * p1 + vec2(13.7, 29.3);
-        p2 = m * p2 + vec2(13.7, 29.3);
+        v += amp * vnoise4(p).rg;
+        p = m * p + vec2(13.7, 29.3);
         amp *= 0.5;
     }
     return v / 0.875;
+}
+
+// Evaluate two independent 3-octave warp fields in parallel using BA channels
+vec2 fbm3_ba(vec2 p) {
+    vec2 v = vec2(0.0);
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 3; ++i) {
+        v += amp * vnoise4(p).ba;
+        p = m * p + vec2(13.7, 29.3);
+        amp *= 0.5;
+    }
+    return v / 0.875;
+}
+
+// Evaluate 4-octave detail (R) and 3-octave dust (G) from shared vnoise4 fetches
+vec2 fbm4_3_rg(vec2 p) {
+    float detail = 0.0;
+    float dust = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.02;
+    for (int i = 0; i < 4; ++i) {
+        vec4 n = vnoise4(p);
+        detail += amp * n.r;
+        if (i < 3) {
+            dust += amp * n.g;
+        }
+        p = m * p + vec2(13.7, 29.3);
+        amp *= 0.5;
+    }
+    return vec2(detail / 0.9375, dust / 0.875);
 }
 
 float ridgedFbm4(vec2 p) {
@@ -126,20 +143,15 @@ void main() {
     float corridor = exp(-bandDist * bandDist * 4.4);
     float broadAura = exp(-bandDist * bandDist * 1.25);
 
-    // Double domain-warped volumetric nebula clouds (trimmed float32 FBM octaves)
+    // Double domain-warped volumetric nebula clouds (4-channel packed float32 FBM)
     vec2 p = np * 2.15 + vec2(t * 0.18, -t * 0.08);
-    vec2 q = fbm3_2(
-        p + vec2(t * 0.22, -t * 0.15),
-        p + vec2(5.2, 1.3) + vec2(-t * 0.16, t * 0.20)
-    );
-    vec2 r = fbm3_2(
-        p + 2.05 * q + vec2(1.7, 9.2) + vec2(t * 0.18, t * 0.10),
-        p + 2.05 * q + vec2(8.3, 2.8) + vec2(-t * 0.12, -t * 0.19)
-    );
+    vec2 q = fbm3_rg(p + vec2(t * 0.20, -t * 0.14));
+    vec2 r = fbm3_ba(p + 2.05 * q + vec2(1.7, 9.2) + vec2(-t * 0.14, t * 0.16));
 
     float cloudBase = fbm4(p + 1.85 * r);
-    float cloudDetail = fbm4(p * 1.9 + 2.4 * r - vec2(t * 0.14, 0.0));
-    float dustNoise = fbm3(p * 2.35 - 1.5 * q + vec2(4.1, 7.3));
+    vec2 detailDust = fbm4_3_rg(p * 1.9 + 2.4 * r - vec2(t * 0.14, 0.0));
+    float cloudDetail = detailDust.x;
+    float dustNoise = detailDust.y;
 
     float density = smoothstep(0.24, 0.84, cloudBase * 0.72 + cloudDetail * 0.36);
     float cloudBody = density * mix(0.22, 1.0, corridor) + broadAura * 0.16 * cloudBase;

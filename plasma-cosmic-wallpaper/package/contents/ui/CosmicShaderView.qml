@@ -5,6 +5,7 @@
 
 import QtQuick
 import QtQuick.Window
+import "SharedClock.js" as SharedClock
 
 Item {
     id: root
@@ -23,6 +24,7 @@ Item {
     property color colorSecondary: "#8c24e0"
     property color colorAccent: "#0ee8ff"
     property int fpsLimit: 30
+    property bool sharedClock: true
     property bool paused: false
     property real initialTime: 0.0
     property real elapsedTime: initialTime
@@ -35,6 +37,9 @@ Item {
     property real initialColorTime: 0.0
     property real colorClock: initialColorTime
 
+    property int _clockId: 0
+    property bool _clockRegistered: false
+
     readonly property var shaderUrls: [
         Qt.resolvedUrl("../shaders/cosmic_nebula.frag.qsb"),
         Qt.resolvedUrl("../shaders/event_horizon.frag.qsb"),
@@ -44,6 +49,7 @@ Item {
     readonly property url starsBakeShaderUrl: Qt.resolvedUrl("../shaders/stars_bake.frag.qsb")
     readonly property url compositeShaderUrl: Qt.resolvedUrl("../shaders/composite.frag.qsb")
     readonly property url eventHorizonRingShaderUrl: Qt.resolvedUrl("../shaders/event_horizon_ring.frag.qsb")
+    readonly property url cloudBlitShaderUrl: Qt.resolvedUrl("../shaders/cloud_blit.frag.qsb")
     readonly property int sceneCount: shaderUrls.length
 
     readonly property bool isStaticMode: renderMode === 0
@@ -112,10 +118,21 @@ Item {
     readonly property int liveSlot0Scene: (activeLiveSlot === 0) ? activeBaseIndex : activeNextIndex
     readonly property int liveSlot1Scene: (activeLiveSlot === 1) ? activeBaseIndex : activeNextIndex
     readonly property bool isTransitioning: activeBlend > 0.0005
+    readonly property int effectiveFpsLimit: {
+        if (root.fpsLimit < 0) {
+            if (root.isTransitioning) {
+                return 30;
+            }
+            return (root.activeBaseIndex === 0) ? 15 : 20;
+        }
+        if (root.fpsLimit === 0) {
+            return 60;
+        }
+        return Math.max(1, Math.min(60, root.fpsLimit));
+    }
     readonly property bool liveSlot0Active: isLiveMode && ((activeLiveSlot === 0) || isTransitioning)
     readonly property bool liveSlot1Active: isLiveMode && ((activeLiveSlot === 1) || isTransitioning)
     readonly property bool needsHighFps: isLiveMode && visible && windowVisible && !paused && (speed > 0.001 || isTransitioning)
-    readonly property bool liveVsyncClouds: needsHighFps && fpsLimit <= 0
     readonly property bool needsLowFpsCycleTick: isLiveMode && visible && windowVisible && !paused && (autoCycle || rotateColors) && !needsHighFps
     readonly property bool shouldRunStaticHoldTimer: isStaticMode && visible && windowVisible && !paused && (autoCycle || rotateColors)
 
@@ -265,10 +282,6 @@ Item {
                && root.windowVisible
                && !root.paused
                && (root.speed > 0.001 || trans);
-    }
-
-    function checkLiveVsyncClouds(): bool {
-        return root.checkNeedsHighFps() && root.fpsLimit <= 0;
     }
 
     function needsStarBake(): bool {
@@ -456,7 +469,47 @@ Item {
         if (!root._initialized || root.renderMode === 0) {
             return;
         }
-        root.requestBake(false, false, !root.checkLiveVsyncClouds(), false);
+        root.requestBake(false, false, true, false);
+    }
+
+    function stepLiveFrame(dt: real) {
+        root.advanceTime(dt);
+        if (!root.bakeActive && root._noiseLutBaked && root.physWidth > 1 && root.physHeight > 1) {
+            if (root.liveSlot0Active) {
+                liveSlot0CloudSource.scheduleUpdate();
+            }
+            if (root.liveSlot1Active) {
+                liveSlot1CloudSource.scheduleUpdate();
+            }
+        }
+    }
+
+    function armSharedClockTimer(delayMs: int) {
+        sharedClockTimer.interval = Math.max(4, delayMs);
+        sharedClockTimer.restart();
+    }
+
+    function stopSharedClockTimer() {
+        sharedClockTimer.stop();
+    }
+
+    function syncClockSubscription() {
+        if (root._initialized && root.sharedClock && root.needsHighFps) {
+            if (root._clockId === 0) {
+                root._clockId = SharedClock.allocId();
+            }
+            SharedClock.register(
+                root._clockId,
+                root.effectiveFpsLimit,
+                root.stepLiveFrame,
+                root.armSharedClockTimer,
+                root.stopSharedClockTimer
+            );
+            root._clockRegistered = true;
+        } else if (root._clockRegistered) {
+            SharedClock.unregister(root._clockId);
+            root._clockRegistered = false;
+        }
     }
 
     function scheduleInteractiveParamUpdate() {
@@ -798,7 +851,7 @@ Item {
             root.requestBake(
                 isStatic && root.slot0Allocated && root.slot0Scene !== 1,
                 isStatic && root.slot1Allocated && root.slot1Scene !== 1,
-                !isStatic && !root.checkLiveVsyncClouds(),
+                !isStatic,
                 false
             );
         }
@@ -812,9 +865,17 @@ Item {
             root.requestBake(
                 isStatic && root.slot0Allocated && root.slot0Scene === 1,
                 isStatic && root.slot1Allocated && root.slot1Scene === 1,
-                !isStatic && !root.checkLiveVsyncClouds(),
+                !isStatic,
                 false
             );
+        }
+    }
+
+    onNeedsHighFpsChanged: root.syncClockSubscription()
+    onSharedClockChanged: root.syncClockSubscription()
+    onEffectiveFpsLimitChanged: {
+        if (root._clockRegistered) {
+            SharedClock.updateFps(root._clockId, root.effectiveFpsLimit);
         }
     }
 
@@ -906,7 +967,7 @@ Item {
     }
 
     onIsTransitioningChanged: {
-        if (root.renderMode !== 0 && root.isTransitioning && (root.paused || !root.checkNeedsHighFps() || !root.checkLiveVsyncClouds())) {
+        if (root.renderMode !== 0 && root.isTransitioning) {
             root.scheduleLiveRebake();
         }
     }
@@ -1008,6 +1069,14 @@ Item {
             root.syncStaticDeterministicFromProps();
         } else {
             root.scheduleLiveRebake();
+        }
+        root.syncClockSubscription();
+    }
+
+    Component.onDestruction: {
+        if (root._clockRegistered) {
+            SharedClock.unregister(root._clockId);
+            root._clockRegistered = false;
         }
     }
 
@@ -1255,14 +1324,14 @@ Item {
 
     ShaderEffectSource {
         id: liveSlot0CloudSource
-        anchors.fill: parent
-        z: (root.activeLiveSlot === 0) ? 1 : 2
-        visible: root.liveSlot0Active
-        opacity: (root.activeLiveSlot === 0) ? 1.0 : root.activeBlend
+        width: 1
+        height: 1
+        z: -10
+        visible: true
+        opacity: 1.0
         sourceItem: liveSlot0CloudShader
         hideSource: true
-        live: (root.liveVsyncClouds && root.liveSlot0Active)
-              || (root.isLiveMode && root._bakeLiveClouds && root.liveSlot0Active && root.bakeStage === 3)
+        live: root.isLiveMode && root._bakeLiveClouds && root.liveSlot0Active && root.bakeStage === 3
         smooth: true
         mipmap: false
         textureSize: (root.liveSlot0Active && root.physWidth > 1 && root.physHeight > 1)
@@ -1304,19 +1373,41 @@ Item {
 
     ShaderEffectSource {
         id: liveSlot1CloudSource
-        anchors.fill: parent
-        z: (root.activeLiveSlot === 1) ? 1 : 2
-        visible: root.liveSlot1Active
-        opacity: (root.activeLiveSlot === 1) ? 1.0 : root.activeBlend
+        width: 1
+        height: 1
+        z: -10
+        visible: true
+        opacity: 1.0
         sourceItem: liveSlot1CloudShader
         hideSource: true
-        live: (root.liveVsyncClouds && root.liveSlot1Active)
-              || (root.isLiveMode && root._bakeLiveClouds && root.liveSlot1Active && root.bakeStage === 3)
+        live: root.isLiveMode && root._bakeLiveClouds && root.liveSlot1Active && root.bakeStage === 3
         smooth: true
         mipmap: false
         textureSize: (root.liveSlot1Active && root.physWidth > 1 && root.physHeight > 1)
                      ? Qt.size(root.liveCloudWidth, root.liveCloudHeight)
                      : Qt.size(1, 1)
+    }
+
+    ShaderEffect {
+        id: liveCloudDisplay
+        anchors.fill: parent
+        z: 1
+        visible: root.isLiveMode && (root.liveSlot0Active || root.liveSlot1Active)
+        opacity: 1.0
+        blending: false
+        supportsAtlasTextures: false
+
+        readonly property real uBlend: root.isTransitioning ? root.activeBlend : 0.0
+        readonly property var uBaseTex: root.activeLiveSlot === 0 ? liveSlot0CloudSource : liveSlot1CloudSource
+        readonly property var uNextTex: root.activeLiveSlot === 0 ? liveSlot1CloudSource : liveSlot0CloudSource
+
+        fragmentShader: root.cloudBlitShaderUrl
+
+        onStatusChanged: {
+            if (status === ShaderEffect.Error) {
+                console.warn("CosmicShaderView live cloud display error:", log);
+            }
+        }
     }
 
     // Mode A (Static) ping-pong offscreen cloud sources & display composites
@@ -1514,7 +1605,7 @@ Item {
 
         readonly property real clampedOx: Math.max(-1.5, Math.min(1.5, root.offsetX))
         readonly property real clampedOy: Math.max(-1.5, Math.min(1.5, root.offsetY))
-        readonly property int rawBoxSize: Math.max(2, Math.ceil(root.height * 0.64))
+        readonly property int rawBoxSize: Math.max(2, Math.ceil(root.height * 0.52))
         readonly property int rawX: Math.round(root.width * (0.5 + 0.5 * clampedOx) - rawBoxSize * 0.5)
         readonly property int rawY: Math.round(root.height * (0.5 - 0.5 * clampedOy) - rawBoxSize * 0.5)
         readonly property int clampedLeft: Math.max(0, Math.min(Math.round(root.width), rawX))
@@ -1590,20 +1681,20 @@ Item {
                      : Qt.size(1, 1)
     }
 
-    FrameAnimation {
-        running: root.needsHighFps && root.fpsLimit <= 0
-        onTriggered: {
-            root.advanceTime(Math.min(Math.max(frameTime, 0.0), 0.1));
-        }
+    Timer {
+        id: sharedClockTimer
+        interval: 16
+        repeat: false
+        onTriggered: SharedClock.onLeaderTimerFired(root._clockId)
     }
 
     Timer {
         id: fpsTimer
         property double lastTickMs: 0
 
-        interval: Math.max(8, Math.round(1000 / Math.max(1, root.fpsLimit)))
+        interval: Math.max(16, Math.round(1000 / Math.max(1, root.effectiveFpsLimit)))
         repeat: true
-        running: root.needsHighFps && root.fpsLimit > 0
+        running: root.needsHighFps && !root.sharedClock
 
         onRunningChanged: {
             if (running) {
@@ -1615,15 +1706,7 @@ Item {
             const now = Date.now();
             const dt = Math.min(Math.max((now - lastTickMs) / 1000.0, 0.0), 0.1);
             lastTickMs = now;
-            root.advanceTime(dt);
-            if (!root.bakeActive && root._noiseLutBaked && root.physWidth > 1 && root.physHeight > 1) {
-                if (root.liveSlot0Active) {
-                    liveSlot0CloudSource.scheduleUpdate();
-                }
-                if (root.liveSlot1Active) {
-                    liveSlot1CloudSource.scheduleUpdate();
-                }
-            }
+            root.stepLiveFrame(dt);
         }
     }
 

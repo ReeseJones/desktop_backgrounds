@@ -71,7 +71,7 @@
       <default>false</default>
     </entry>
     <entry name="FpsLimit" type="Int">
-      <label>Frame rate cap (15, 24, 30, 60, or 0 for VSync)</label>
+      <label>Frame rate cap (-1: Auto Scene-Adaptive, 15, 20, 24, 30, or 60 max)</label>
       <default>30</default>
     </entry>
     <entry name="PauseWhenMaximized" type="Bool">

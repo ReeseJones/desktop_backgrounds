@@ -39,7 +39,7 @@ void main() {
 
     vec2 tiltUV = rot2(0.22) * uv;
     float rScreen = length(tiltUV);
-    if (rScreen >= 0.30) {
+    if (rScreen >= 0.25) {
         fragColor = vec4(0.0);
         return;
     }
@@ -71,7 +71,7 @@ void main() {
 
     float photonDist = abs(rScreen - rPhoton);
     float photonCore = exp(-(photonDist * photonDist) / max(10.0 * px * px, 1e-7));
-    float photonBloom = exp(-photonDist / 0.015) * smoothstep(rShadow - 0.008, rShadow + 0.006, rScreen);
+    float photonBloom = exp(-photonDist / 0.015) * smoothstep(rShadow - 0.008, rShadow + 0.006, rScreen) * smoothstep(0.25, 0.22, rScreen);
     float dopplerRing = 0.78 + 0.34 * clamp(-normUV.x, -1.0, 1.0);
     vec3 photonCol = (mix(violetCol, hotCore, 0.65) * photonBloom * 0.55 + hotCore * photonCore * 1.35) * dopplerRing;
 

@@ -37,41 +37,60 @@ vec4 vnoise4(vec2 p) {
     return texture(uNoiseTex, (i + u + 0.5) * (1.0 / 256.0));
 }
 
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
+    for (int i = 0; i < 2; ++i) {
+        v += amp * vnoise4(p).g;
+        p = m * p + vec2(11.3, 27.9);
+        amp *= 0.5;
+    }
+    return v / 0.75;
+}
+
 float fbm3(vec2 p) {
     float v = 0.0;
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
     for (int i = 0; i < 3; ++i) {
-        v += amp * vnoise4(p).g;
+        v += amp * vnoise4(p).r;
         p = m * p + vec2(11.3, 27.9);
         amp *= 0.5;
     }
     return v / 0.875;
 }
 
-float fbm4(vec2 p) {
-    float v = 0.0;
+vec2 fbm4_ra(vec2 p) {
+    vec2 v = vec2(0.0);
     float amp = 0.5;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
     for (int i = 0; i < 4; ++i) {
-        v += amp * vnoise4(p).r;
+        v += amp * vnoise4(p).ra;
         p = m * p + vec2(11.3, 27.9);
         amp *= 0.5;
     }
     return v / 0.9375;
 }
 
-float ridgedFbm3(vec2 p) {
-    float v = 0.0;
-    float amp = 0.55;
-    mat2 m = mat2(0.80, -0.60, 0.60, 0.80) * 2.05;
-    for (int i = 0; i < 3; ++i) {
-        float n = 1.0 - abs(2.0 * vnoise4(p).b - 1.0);
-        v += n * n * amp;
-        p = m * p + vec2(5.7, 17.1);
-        amp *= 0.48;
+vec2 fbm4_ridged3_rb(vec2 p) {
+    float gas = 0.0;
+    float wisps = 0.0;
+    float amp = 0.5;
+    float rAmp = 0.55;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80) * 2.03;
+    for (int i = 0; i < 4; ++i) {
+        vec4 n = vnoise4(p);
+        gas += amp * n.r;
+        if (i < 3) {
+            float rn = 1.0 - abs(2.0 * n.b - 1.0);
+            wisps += rn * rn * rAmp;
+            rAmp *= 0.48;
+        }
+        p = m * p + vec2(11.3, 27.9);
+        amp *= 0.5;
     }
-    return v;
+    return vec2(gas / 0.9375, wisps);
 }
 
 // Analytical ACES filmic tone-mapping fit by Krzysztof Narkowicz
@@ -116,7 +135,7 @@ void main() {
     if (rScreen >= rShadow - 0.01) {
         float outerAngle = mod(t * 0.09, TWO_PI) + 0.65 / (rScreen + 0.35);
         vec2 outerSwirl = rot2(outerAngle) * tiltUV;
-        float bgMist = fbm4(outerSwirl * 2.6 + vec2(t * 0.04, -t * 0.03));
+        float bgMist = fbm3(outerSwirl * 2.6 + vec2(t * 0.04, -t * 0.03));
         float bgVeil = smoothstep(0.32, 0.86, bgMist) * exp(-rScreen * 0.95) * smoothstep(rShadow, rShadow + 0.28, rScreen);
         col += mix(sapphireCol, violetCol, clamp(0.45 + bal * 0.35, 0.0, 1.0)) * bgVeil * 0.34;
     }
@@ -128,9 +147,10 @@ void main() {
         float lensDelta = max(rScreen - rShadow, 0.0);
         float lensAngle = mod(t * 0.42, TWO_PI) + 1.15 / (rScreen + 0.28);
         vec2 lensCoord = rot2(lensAngle) * (normUV * (0.30 + lensDelta * 1.65));
-        float lensWarp = fbm3(lensCoord * 2.1 + vec2(1.7, -2.3));
-        float lensNoise = fbm4(lensCoord * 2.5 + vec2(lensWarp * 0.55, -lensWarp * 0.45));
-        float lensFilament = smoothstep(0.24, 0.84, fbm4(lensCoord * 3.4 + vec2(-lensWarp * 0.60, t * 0.08)));
+        float lensWarp = fbm2(lensCoord * 2.1 + vec2(1.7, -2.3));
+        vec2 lensPair = fbm4_ra(lensCoord * 2.7 + vec2(lensWarp * 0.55, -lensWarp * 0.45));
+        float lensNoise = lensPair.x;
+        float lensFilament = smoothstep(0.24, 0.84, lensPair.y);
 
         float lensProfile = exp(-lensDelta / 0.095) * smoothstep(rShadow - 0.004, rShadow + 0.022, rScreen);
         float archBias = 0.38 + 0.62 * pow(abs(normUV.y), 1.15);
@@ -149,16 +169,17 @@ void main() {
 
     if (rDisk > 0.135 && rDisk < 0.93) {
         float baseTwist = 1.45 / (rDisk + 0.34);
-        float outerMix = smoothstep(0.23, 0.54, rDisk);
+        float outerMix = smoothstep(0.28, 0.46, rDisk);
 
         float innerGas = 0.0;
         float innerWisps = 0.0;
         if (outerMix < 0.999) {
             float innerAngle = mod(t * 0.92, TWO_PI) + baseTwist;
             vec2 innerP = rot2(innerAngle) * diskP;
-            float innerWarp = fbm3(innerP * 2.1 + vec2(3.1, -1.9));
-            innerGas = fbm4(innerP * 2.7 + vec2(innerWarp * 0.55, -innerWarp * 0.45));
-            innerWisps = ridgedFbm3(innerP * 3.0 + vec2(innerGas * 0.60, -innerGas * 0.45));
+            float innerWarp = fbm2(innerP * 2.1 + vec2(3.1, -1.9));
+            vec2 innerPair = fbm4_ridged3_rb(innerP * 2.8 + vec2(innerWarp * 0.55, -innerWarp * 0.45));
+            innerGas = innerPair.x;
+            innerWisps = innerPair.y;
         }
 
         float outerGas = 0.0;
@@ -166,9 +187,10 @@ void main() {
         if (outerMix > 0.001) {
             float outerDiskAngle = mod(t * 0.40, TWO_PI) + baseTwist * 0.85;
             vec2 outerP = rot2(outerDiskAngle) * diskP;
-            float outerWarp = fbm3(outerP * 1.8 + vec2(-4.2, 2.7));
-            outerGas = fbm4(outerP * 2.4 + vec2(outerWarp * 0.55, -outerWarp * 0.45));
-            outerWisps = ridgedFbm3(outerP * 2.8 + vec2(outerGas * 0.55, -outerGas * 0.40));
+            float outerWarp = fbm2(outerP * 1.8 + vec2(-4.2, 2.7));
+            vec2 outerPair = fbm4_ridged3_rb(outerP * 2.5 + vec2(outerWarp * 0.55, -outerWarp * 0.45));
+            outerGas = outerPair.x;
+            outerWisps = outerPair.y;
         }
 
         float dGas = mix(innerGas, outerGas, outerMix);
