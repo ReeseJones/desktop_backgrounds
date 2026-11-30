@@ -120,4 +120,4 @@ Games (*Skyrim*, *The Long Dark*, *Flight Simulator*) render auroras as **ribbon
 2. **`perf/star-tile-l2` (Option C1):** Replace `41.5 MB` native star FBOs with a `512×512` L2-resident repeating star tile.
 3. **`perf/phase1.5-tweaks`:** Lower the `540 px` 1080p cloud floor, add single-pass transition composite, and add cross-monitor fullscreen pause.
 4. **`perf/aurora-ribbon-mesh` (Phase 2A):** Convert Deep-Space Plasma Aurora to 4 `GridMesh` + `.vert.qsb` ribbons at native 4K.
-5. **`perf/star-sprites-no-composite` (Option C2):** Prototype billboard star sprites + dropping full-4K `composite.frag` (testing carefully against 4K gradient banding) + tight bounding-box photon ring for Event Horizon.
+5. **`perf/star-sprites-no-composite` (Option C2 — implemented on this branch):** Prototype billboard star sprites (`StarFieldSprites.qml`) + dropping full-4K `composite.frag` in Live mode + tight bounding-box photon ring (`event_horizon_ring.frag`) for Event Horizon + lowering the 1080p `540 px` cloud height floor.

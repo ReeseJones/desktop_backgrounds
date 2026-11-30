@@ -16,6 +16,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 uColorSecondary;
     vec4 uColorAccent;
     vec2 uOffset;
+    float uOpaqueOutput;
 };
 
 layout(binding = 1) uniform sampler2D uNoiseTex;
@@ -181,5 +182,6 @@ void main() {
     float triDither = (ign < 0.5) ? (sqrt(2.0 * ign) - 1.0) : (1.0 - sqrt(2.0 - 2.0 * ign));
     col = clamp(col + triDither * (1.0 / 255.0), 0.0, 1.0);
 
-    fragColor = vec4(col, 1.0 - 0.40 * dustMask);
+    float outAlpha = (uOpaqueOutput > 0.5) ? 1.0 : (1.0 - 0.40 * dustMask);
+    fragColor = vec4(col, outAlpha);
 }
